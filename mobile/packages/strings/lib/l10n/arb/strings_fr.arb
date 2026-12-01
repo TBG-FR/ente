@@ -1,4 +1,9 @@
 {
+  "authSwitchAccount": "Changer de compte",
+  "authAddAccount": "Ajouter un compte",
+  "authCurrentAccount": "Compte actuel",
+  "authAddingAccount": "Ajout d’un compte",
+  "authAccountsDescription": "Chaque compte conserve ses propres codes et sauvegardes. Seul le compte sélectionné se synchronise.",
   "bringMemoriesTogether": "Réunissez vos souvenirs",
   "@bringMemoriesTogether": {
     "description": "Title on the Local Gallery photo permission screen"

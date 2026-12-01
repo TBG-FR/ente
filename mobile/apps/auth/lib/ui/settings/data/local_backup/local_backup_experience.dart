@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:ente_auth/core/configuration.dart';
+import 'package:ente_auth/services/accounts/account_store.dart';
 import 'package:ente_auth/services/local_backup_service.dart';
 import 'package:ente_auth/services/security_bookmark_service.dart';
 import 'package:ente_auth/theme/ente_theme.dart';
@@ -71,6 +72,11 @@ class LocalBackupExperienceController {
 }
 
 class _LocalBackupExperienceState extends State<LocalBackupExperience> {
+  final _accountId = Configuration.instance.accountId;
+  String _storageKey(String key) => AccountStore.storageKeyFor(_accountId, key);
+  bool get _hasCurrentAccount =>
+      mounted && _accountId == Configuration.instance.accountId;
+
   static const _locationConfiguredKey = 'hasConfiguredBackupLocation';
   static const _treeUriKey = 'autoBackupTreeUri';
   static const _iosBookmarkKey = 'autoBackupIosBookmark';
@@ -100,11 +106,12 @@ class _LocalBackupExperienceState extends State<LocalBackupExperience> {
 
   Future<void> _loadSettings() async {
     final prefs = await SharedPreferences.getInstance();
-    final storedPath = prefs.getString('autoBackupPath');
-    final storedTreeUri = prefs.getString(_treeUriKey);
+    final storedPath = prefs.getString(_storageKey('autoBackupPath'));
+    final storedTreeUri = prefs.getString(_storageKey(_treeUriKey));
     if (!mounted) return;
     setState(() {
-      _isBackupEnabled = prefs.getBool('isAutoBackupEnabled') ?? false;
+      _isBackupEnabled =
+          prefs.getBool(_storageKey('isAutoBackupEnabled')) ?? false;
       _backupPath = storedPath;
       _backupTreeUri = storedTreeUri;
       _hasLoaded = true;
@@ -120,7 +127,7 @@ class _LocalBackupExperienceState extends State<LocalBackupExperience> {
         }
       } else {
         final prefs = await SharedPreferences.getInstance();
-        await prefs.setBool('isAutoBackupEnabled', false);
+        await prefs.setBool(_storageKey('isAutoBackupEnabled'), false);
         if (!mounted) return;
         setState(() {
           _isBackupEnabled = false;
@@ -149,7 +156,7 @@ class _LocalBackupExperienceState extends State<LocalBackupExperience> {
     }
 
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setBool('isAutoBackupEnabled', true);
+    await prefs.setBool(_storageKey('isAutoBackupEnabled'), true);
     if (!mounted) return false;
     setState(() {
       _isBackupEnabled = true;
@@ -183,7 +190,7 @@ class _LocalBackupExperienceState extends State<LocalBackupExperience> {
       // A saved path is unusable on iOS/macOS without its security bookmark.
       if (Platform.isIOS || Platform.isMacOS) {
         final prefs = await SharedPreferences.getInstance();
-        final bookmark = prefs.getString(_iosBookmarkKey);
+        final bookmark = prefs.getString(_storageKey(_iosBookmarkKey));
         if (bookmark == null || bookmark.isEmpty) {
           _logger.warning(
             '${Platform.operatingSystem}: No bookmark found, need to re-select backup location',
@@ -192,7 +199,7 @@ class _LocalBackupExperienceState extends State<LocalBackupExperience> {
             if (!mounted) return;
             _showSnackBar(context.strings.selectFolderToContinue);
           }
-          await prefs.remove('autoBackupPath');
+          await prefs.remove(_storageKey('autoBackupPath'));
           if (mounted) {
             setState(() {
               _backupPath = null;
@@ -364,6 +371,7 @@ class _LocalBackupExperienceState extends State<LocalBackupExperience> {
       return false;
     }
 
+    if (!_hasCurrentAccount) return false;
     await Configuration.instance.setBackupPassword(password);
     return true;
   }
@@ -377,6 +385,7 @@ class _LocalBackupExperienceState extends State<LocalBackupExperience> {
     if (_isBackupEnabled) {
       return false;
     }
+    if (!_hasCurrentAccount) return false;
     await Configuration.instance.clearBackupPassword();
     if (!mounted) return false;
     _showSnackBar(context.strings.backupPasswordCleared);
@@ -385,6 +394,7 @@ class _LocalBackupExperienceState extends State<LocalBackupExperience> {
 
   Future<String?> _readStoredPassword() async {
     try {
+      if (!_hasCurrentAccount) return null;
       return await Configuration.instance.getBackupPassword();
     } catch (e) {
       _logger.severe('Failed to read backup password: $e');
@@ -397,10 +407,10 @@ class _LocalBackupExperienceState extends State<LocalBackupExperience> {
       return false;
     }
     final prefs = await SharedPreferences.getInstance();
-    await prefs.remove('autoBackupPath');
-    await prefs.remove(_treeUriKey);
-    await prefs.remove(_iosBookmarkKey);
-    await prefs.remove(_locationConfiguredKey);
+    await prefs.remove(_storageKey('autoBackupPath'));
+    await prefs.remove(_storageKey(_treeUriKey));
+    await prefs.remove(_storageKey(_iosBookmarkKey));
+    await prefs.remove(_storageKey(_locationConfiguredKey));
     if (!mounted) return false;
     setState(() {
       _backupPath = null;
@@ -808,10 +818,10 @@ class _LocalBackupExperienceState extends State<LocalBackupExperience> {
         await dirUtils.stopAccess(pickedDir);
       }
 
-      await prefs.setString('autoBackupPath', path);
-      await prefs.setString(_iosBookmarkKey, bookmark);
-      await prefs.remove(_treeUriKey);
-      await prefs.setBool(_locationConfiguredKey, true);
+      await prefs.setString(_storageKey('autoBackupPath'), path);
+      await prefs.setString(_storageKey(_iosBookmarkKey), bookmark);
+      await prefs.remove(_storageKey(_treeUriKey));
+      await prefs.setBool(_storageKey(_locationConfiguredKey), true);
       if (!mounted) return false;
       setState(() {
         _backupPath = path;
@@ -844,9 +854,9 @@ class _LocalBackupExperienceState extends State<LocalBackupExperience> {
           return false;
         } else {
           await Directory(target).create(recursive: true);
-          await prefs.setString('autoBackupPath', target);
-          await prefs.remove(_treeUriKey);
-          await prefs.setBool(_locationConfiguredKey, true);
+          await prefs.setString(_storageKey('autoBackupPath'), target);
+          await prefs.remove(_storageKey(_treeUriKey));
+          await prefs.setBool(_storageKey(_locationConfiguredKey), true);
           if (!mounted) return false;
           setState(() {
             _backupPath = target;
@@ -913,8 +923,8 @@ class _LocalBackupExperienceState extends State<LocalBackupExperience> {
   }) async {
     final prefs = await SharedPreferences.getInstance();
     try {
-      await prefs.setString(_treeUriKey, treeUri);
-      await prefs.setBool(_locationConfiguredKey, true);
+      await prefs.setString(_storageKey(_treeUriKey), treeUri);
+      await prefs.setBool(_storageKey(_locationConfiguredKey), true);
       if (!mounted) return false;
       setState(() {
         _backupTreeUri = treeUri;

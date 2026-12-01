@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:ente_accounts/ente_accounts.dart';
 import 'package:ente_accounts/widgets/account_app_bar_logo.dart';
 import 'package:ente_components/ente_components.dart';
@@ -40,6 +42,12 @@ class _PasswordEntryPageState extends State<PasswordEntryPage> {
       _passwordController2 = TextEditingController();
   Color? _validFieldValueColor;
   String? _volatilePassword;
+  late final int _accountGeneration;
+  Timer? _recoveryDialogTimer;
+
+  bool get _isCurrentAccount =>
+      _accountGeneration == widget.config.accountSessionGeneration;
+
   String _passwordInInputBox = '';
   String _passwordInInputConfirmationBox = '';
   double _passwordStrength = 0.0;
@@ -62,9 +70,10 @@ class _PasswordEntryPageState extends State<PasswordEntryPage> {
   @override
   void initState() {
     super.initState();
+    _accountGeneration = widget.config.accountSessionGeneration;
     _volatilePassword = widget.config.getVolatilePassword();
     if (_volatilePassword != null) {
-      Future.delayed(
+      _recoveryDialogTimer = Timer(
         Duration.zero,
         () => _showRecoveryCodeDialog(
           _volatilePassword!,
@@ -82,6 +91,17 @@ class _PasswordEntryPageState extends State<PasswordEntryPage> {
         _password2InFocus = _password2FocusNode.hasFocus;
       });
     });
+  }
+
+  @override
+  void dispose() {
+    _recoveryDialogTimer?.cancel();
+    _passwordController1.dispose();
+    _passwordController2.dispose();
+    _password1FocusNode.dispose();
+    _password2FocusNode.dispose();
+    _volatilePassword = null;
+    super.dispose();
   }
 
   @override
@@ -419,8 +439,9 @@ class _PasswordEntryPageState extends State<PasswordEntryPage> {
   }
 
   void _updatePassword() async {
+    if (!mounted || !_isCurrentAccount) return;
     final logOutFromOthers = await logOutFromOtherDevices(context);
-    if (logOutFromOthers == null) {
+    if (logOutFromOthers == null || !mounted || !_isCurrentAccount) {
       return;
     }
     final dialog = mounted
@@ -430,13 +451,17 @@ class _PasswordEntryPageState extends State<PasswordEntryPage> {
           )
         : null;
     await dialog?.show();
+    if (!mounted || !_isCurrentAccount) {
+      await dialog?.hide();
+      return;
+    }
     try {
       await UserService.instance.changePassword(
         _passwordController1.text,
         logoutOtherDevices: logOutFromOthers,
       );
       await dialog?.hide();
-      if (mounted) {
+      if (mounted && _isCurrentAccount) {
         showShortToast(context, context.strings.passwordChangedSuccessfully);
         Navigator.of(context).pop();
         if (widget.mode == PasswordEntryMode.reset) {
@@ -446,7 +471,7 @@ class _PasswordEntryPageState extends State<PasswordEntryPage> {
     } catch (e, s) {
       _logger.severe("Failed to change password", e, s);
       await dialog?.hide();
-      if (mounted) {
+      if (mounted && _isCurrentAccount) {
         // ignore: unawaited_futures
         showGenericErrorDialog(context: context, error: e);
       }
@@ -510,6 +535,8 @@ class _PasswordEntryPageState extends State<PasswordEntryPage> {
     String password, {
     bool usingVolatilePassword = false,
   }) async {
+    if (!mounted || !_isCurrentAccount) return;
+    final generation = widget.config.accountSessionGeneration;
     final dialog = createProgressDialog(
       context,
       context.strings.generatingEncryptionKeysTitle,
@@ -520,21 +547,34 @@ class _PasswordEntryPageState extends State<PasswordEntryPage> {
         _logger.info('Using volatile password');
       }
       final result = await UserService.instance.generateKey(password);
+      if (!mounted || generation != widget.config.accountSessionGeneration) {
+        await dialog.hide();
+        return;
+      }
       widget.config.resetVolatilePassword();
       await dialog.hide();
-      if (!mounted) {
+      if (!mounted || generation != widget.config.accountSessionGeneration) {
         return;
       }
       onDone() async {
+        if (!mounted || generation != widget.config.accountSessionGeneration) {
+          return;
+        }
         final dialog = mounted
             ? createProgressDialog(context, context.strings.pleaseWait)
             : null;
         await dialog?.show();
+        if (!mounted || generation != widget.config.accountSessionGeneration) {
+          await dialog?.hide();
+          return;
+        }
         try {
           await UserService.instance.setAttributes(result);
+          if (generation == widget.config.accountSessionGeneration) {
+            widget.config.resetVolatilePassword();
+          }
           await dialog?.hide();
-          widget.config.resetVolatilePassword();
-          if (mounted) {
+          if (mounted && generation == widget.config.accountSessionGeneration) {
             // ignore: unawaited_futures
             Navigator.of(context).pushAndRemoveUntil(
               MaterialPageRoute(
@@ -548,7 +588,7 @@ class _PasswordEntryPageState extends State<PasswordEntryPage> {
         } catch (e, s) {
           _logger.severe("Failed to configure account", e, s);
           await dialog?.hide();
-          if (mounted) {
+          if (mounted && generation == widget.config.accountSessionGeneration) {
             // ignore: unawaited_futures
             showGenericErrorDialog(context: context, error: e);
           }
@@ -571,7 +611,7 @@ class _PasswordEntryPageState extends State<PasswordEntryPage> {
     } catch (e) {
       _logger.severe(e);
       await dialog.hide();
-      if (!mounted) {
+      if (!mounted || generation != widget.config.accountSessionGeneration) {
         return;
       }
       if (e == const AccountsError.keyDerivation()) {

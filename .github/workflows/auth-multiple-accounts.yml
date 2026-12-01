@@ -1,0 +1,109 @@
+name: Auth multiple accounts
+
+on:
+    push:
+        branches: [feat/multiple-accounts-in-app]
+    pull_request:
+        paths:
+            - .github/workflows/auth-multiple-accounts.yml
+            - mobile/apps/auth/**
+            - mobile/packages/account_settings/**
+            - mobile/packages/accounts/**
+            - mobile/packages/configuration/**
+            - mobile/packages/strings/**
+    workflow_dispatch:
+
+permissions:
+    contents: read
+
+concurrency:
+    group: auth-accounts-${{ github.head_ref || github.ref_name }}
+    cancel-in-progress: true
+
+jobs:
+    test:
+        runs-on: ubuntu-latest
+        timeout-minutes: 45
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  submodules: recursive
+                  persist-credentials: false
+            - uses: $/.github/actions/setup-flutter
+            - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+              with:
+                  workspaces: rust
+                  shared-key: auth-accounts-linux
+            - run: sudo apt-get update && sudo apt-get install -y libsqlite3-dev
+            - run: flutter pub get --enforce-lockfile
+              working-directory: mobile
+            - run: cargo codegen frb auth
+              working-directory: rust
+            - run: flutter gen-l10n
+              working-directory: mobile/packages/strings
+            - run: cargo build -p ente-auth-frb --features flutter --locked
+              working-directory: rust
+            - run: dart analyze --fatal-infos apps/auth/lib apps/auth/test packages/accounts/lib packages/configuration/lib packages/account_settings
+              working-directory: mobile
+            - run: flutter test --no-pub --concurrency=1
+              working-directory: mobile/apps/auth
+              env:
+                  ENTE_AUTH_FRB_LIBRARY: ${{ github.workspace }}/rust/target/debug/libente_auth_frb.so
+            - run: flutter test --no-pub --concurrency=1
+              working-directory: mobile/packages/account_settings
+
+    build:
+        needs: test
+        strategy:
+            fail-fast: false
+            matrix:
+                include:
+                    - platform: android
+                      os: ubuntu-latest
+                      command: flutter build apk --debug --flavor independent
+                      artifact: mobile/apps/auth/build/app/outputs/flutter-apk/app-independent-debug.apk
+                    - platform: ios
+                      os: macos-15-intel
+                      command: flutter build ios --simulator --debug --no-codesign
+                      artifact: mobile/apps/auth/build/ios/iphonesimulator/*.app
+        runs-on: ${{ matrix.os }}
+        timeout-minutes: 60
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  submodules: recursive
+                  persist-credentials: false
+            - name: Select Xcode for iOS 26 CryptoKit APIs
+              if: matrix.platform == 'ios'
+              run: |
+                  sudo xcode-select --switch /Applications/Xcode_26.3.app/Contents/Developer
+                  xcodebuild -version
+                  xcrun --sdk iphonesimulator --show-sdk-version
+            - uses: $/.github/actions/setup-flutter
+            - if: matrix.platform == 'android'
+              uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+              with:
+                  distribution: temurin
+                  java-version: '17'
+            - name: Configure Android CI memory
+              if: matrix.platform == 'android'
+              run: |
+                  mkdir -p "$HOME/.gradle"
+                  printf 'org.gradle.jvmargs=-Xmx6G\norg.gradle.workers.max=2\n' >> "$HOME/.gradle/gradle.properties"
+            - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+              with:
+                  workspaces: rust
+                  shared-key: auth-accounts-${{ matrix.platform }}
+            - run: flutter pub get --enforce-lockfile
+              working-directory: mobile
+            - run: cargo codegen frb auth
+              working-directory: rust
+            - run: flutter gen-l10n
+              working-directory: mobile/packages/strings
+            - run: ${{ matrix.command }}
+              working-directory: mobile/apps/auth
+            - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+              with:
+                  name: auth-accounts-${{ matrix.platform }}-debug
+                  path: ${{ matrix.artifact }}
+                  if-no-files-found: error

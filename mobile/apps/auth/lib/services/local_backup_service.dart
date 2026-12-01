@@ -4,10 +4,10 @@ import 'dart:typed_data';
 
 import 'package:ente_auth/core/configuration.dart';
 import 'package:ente_auth/models/export/ente.dart';
+import 'package:ente_auth/services/account_operation_gate.dart';
+import 'package:ente_auth/services/accounts/account_store.dart';
 import 'package:ente_auth/store/code_store.dart';
 import 'package:ente_crypto_api/ente_crypto_api.dart';
-import 'package:ente_events/event_bus.dart';
-import 'package:ente_events/models/signed_out_event.dart';
 import 'package:intl/intl.dart';
 import 'package:logging/logging.dart';
 import 'package:path/path.dart' as p;
@@ -26,10 +26,6 @@ class LocalBackupService {
 
   Future<void> init({bool hasOptedForOfflineMode = false}) async {
     await _clearBackupPasswordIfFreshInstall(hasOptedForOfflineMode);
-
-    Bus.instance.on<SignedOutEvent>().listen((event) {
-      _clearBackupPassword();
-    });
   }
 
   // Clear any backup password left in secure storage by an earlier install.
@@ -45,84 +41,93 @@ class LocalBackupService {
     await Configuration.instance.clearBackupPassword();
   }
 
-  Future<bool> triggerAutomaticBackup({bool isManual = false}) async {
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      if (!_isBackupEnabled(prefs)) return false;
-      if (!isManual && _hasBackedUpToday(prefs)) return false;
+  Future<bool> triggerAutomaticBackup({bool isManual = false}) {
+    if (!AccountOperationGate.instance.canRun) return Future.value(false);
+    return AccountOperationGate.instance.run(() async {
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        if (!_isBackupEnabled(prefs)) return false;
+        if (!isManual && _hasBackedUpToday(prefs)) return false;
 
-      final _BackupTarget? target = _resolveTarget(prefs);
-      if (target == null) return false;
+        final _BackupTarget? target = _resolveTarget(prefs);
+        if (target == null) return false;
 
-      final String? password = await _readPassword();
-      if (password == null || password.isEmpty) {
-        _logger.warning('Automatic backup skipped: password not set.');
+        final String? password = await _readPassword();
+        if (password == null || password.isEmpty) {
+          _logger.warning('Automatic backup skipped: password not set.');
+          return false;
+        }
+
+        final String? encryptedJson = await _buildEncryptedPayload(password);
+        if (encryptedJson == null) return false;
+
+        final now = DateTime.now();
+        final fileName = _buildFileName(now, isManual: isManual);
+        final writeSuccess = await _writeBackup(
+          target: target,
+          fileName: fileName,
+          content: encryptedJson,
+        );
+
+        if (writeSuccess && !isManual) {
+          await _recordBackupDay(prefs, now);
+        }
+        return writeSuccess;
+      } catch (e, s) {
+        if (isManual) {
+          _logger.severe('Manual backup failed', e, s);
+          rethrow;
+        }
+        _logger.severe('Silent error during automatic backup', e, s);
         return false;
       }
-
-      final String? encryptedJson = await _buildEncryptedPayload(password);
-      if (encryptedJson == null) return false;
-
-      final now = DateTime.now();
-      final fileName = _buildFileName(now, isManual: isManual);
-      final writeSuccess = await _writeBackup(
-        target: target,
-        fileName: fileName,
-        content: encryptedJson,
-      );
-
-      if (writeSuccess && !isManual) {
-        await _recordBackupDay(prefs, now);
-      }
-      return writeSuccess;
-    } catch (e, s) {
-      if (isManual) {
-        _logger.severe('Manual backup failed', e, s);
-        rethrow;
-      }
-      _logger.severe('Silent error during automatic backup', e, s);
-      return false;
-    }
+    });
   }
 
-  Future<bool> triggerDailyBackupIfNeeded() async {
-    final prefs = await SharedPreferences.getInstance();
-    if (_hasBackedUpToday(prefs)) return false;
-    return triggerAutomaticBackup();
+  Future<bool> triggerDailyBackupIfNeeded() {
+    if (!AccountOperationGate.instance.canRun) return Future.value(false);
+    return AccountOperationGate.instance.run(() async {
+      final prefs = await SharedPreferences.getInstance();
+      if (_hasBackedUpToday(prefs)) return false;
+      return triggerAutomaticBackup();
+    });
   }
 
   // The caller must hold security-scoped access on iOS.
-  Future<bool> writeBackupToDirectory(String directoryPath) async {
-    try {
-      final String? password = await _readPassword();
-      if (password == null || password.isEmpty) {
-        _logger.warning('Backup skipped: password not set.');
+  Future<bool> writeBackupToDirectory(String directoryPath) {
+    if (!AccountOperationGate.instance.canRun) return Future.value(false);
+    return AccountOperationGate.instance.run(() async {
+      try {
+        final String? password = await _readPassword();
+        if (password == null || password.isEmpty) {
+          _logger.warning('Backup skipped: password not set.');
+          return false;
+        }
+
+        final String? encryptedJson = await _buildEncryptedPayload(password);
+        if (encryptedJson == null) {
+          _logger.warning('Backup skipped: no data to backup.');
+          return false;
+        }
+
+        final now = DateTime.now();
+        final fileName = _buildFileName(now, isManual: true);
+        final filePath = '$directoryPath/$fileName';
+
+        final backupFile = File(filePath);
+        await backupFile.writeAsString(encryptedJson);
+
+        await _manageOldBackups(directoryPath);
+
+        final prefs = await SharedPreferences.getInstance();
+        await _recordBackupDay(prefs, now);
+
+        return true;
+      } catch (e, s) {
+        _logger.severe('Failed to write backup to directory: $e', e, s);
         return false;
       }
-
-      final String? encryptedJson = await _buildEncryptedPayload(password);
-      if (encryptedJson == null) {
-        _logger.warning('Backup skipped: no data to backup.');
-        return false;
-      }
-
-      final now = DateTime.now();
-      final fileName = _buildFileName(now, isManual: true);
-      final filePath = '$directoryPath/$fileName';
-
-      final backupFile = File(filePath);
-      await backupFile.writeAsString(encryptedJson);
-
-      await _manageOldBackups(directoryPath);
-
-      final prefs = await SharedPreferences.getInstance();
-      await _recordBackupDay(prefs, now);
-
-      return true;
-    } catch (e, s) {
-      _logger.severe('Failed to write backup to directory: $e', e, s);
-      return false;
-    }
+    });
   }
 
   Future<bool> _writeBackup({
@@ -223,7 +228,10 @@ class LocalBackupService {
     }
   }
 
-  Future<void> deleteAllBackupsIn(String path, {String? iosBookmark}) async {
+  Future<void> deleteAllBackupsIn(
+    String path, {
+    String? iosBookmark,
+  }) => AccountOperationGate.instance.run(() async {
     try {
       final dirUtils = DirUtils.instance;
       final backupPath = path;
@@ -265,15 +273,24 @@ class LocalBackupService {
     } catch (e, s) {
       _logger.severe('Error during full backup cleanup of old directory', e, s);
     }
-  }
+  });
 
   bool _isBackupEnabled(SharedPreferences prefs) =>
-      prefs.getBool('isAutoBackupEnabled') ?? false;
+      prefs.getBool(
+        Configuration.instance.accountStorageKey('isAutoBackupEnabled'),
+      ) ??
+      false;
 
   _BackupTarget? _resolveTarget(SharedPreferences prefs) {
-    final path = prefs.getString('autoBackupPath');
-    final treeUri = prefs.getString('autoBackupTreeUri');
-    final iosBookmark = prefs.getString(_iosBookmarkKey);
+    final path = prefs.getString(
+      Configuration.instance.accountStorageKey('autoBackupPath'),
+    );
+    final treeUri = prefs.getString(
+      Configuration.instance.accountStorageKey('autoBackupTreeUri'),
+    );
+    final iosBookmark = prefs.getString(
+      Configuration.instance.accountStorageKey(_iosBookmarkKey),
+    );
 
     if (treeUri != null && treeUri.isNotEmpty) {
       return _BackupTarget.saf(treeUri);
@@ -343,26 +360,30 @@ class LocalBackupService {
   String _buildFileName(DateTime now, {required bool isManual}) {
     final formatter = DateFormat('yyyy-MM-dd_HH-mm-ss');
     final formattedDate = formatter.format(now);
+    final prefix = accountBackupPrefix(Configuration.instance.accountId);
     return isManual
-        ? 'ente-auth-manual-backup-$formattedDate.json'
-        : 'ente-auth-daily-backup-$formattedDate.json';
+        ? '${prefix}manual-backup-$formattedDate.json'
+        : '${prefix}daily-backup-$formattedDate.json';
   }
 
   bool _hasBackedUpToday(SharedPreferences prefs) {
     final todayKey = DateFormat('yyyy-MM-dd').format(DateTime.now());
-    final last = prefs.getString(_lastBackupDayKey);
+    final last = prefs.getString(
+      Configuration.instance.accountStorageKey(_lastBackupDayKey),
+    );
     return last == todayKey;
   }
 
   Future<void> _recordBackupDay(SharedPreferences prefs, DateTime now) async {
     final dayKey = DateFormat('yyyy-MM-dd').format(now);
-    await prefs.setString(_lastBackupDayKey, dayKey);
+    await prefs.setString(
+      Configuration.instance.accountStorageKey(_lastBackupDayKey),
+      dayKey,
+    );
   }
 
   bool _isBackupFile(String fileName) {
-    return fileName.startsWith('ente-auth-daily-backup-') ||
-        fileName.startsWith('ente-auth-manual-backup-') ||
-        fileName.startsWith('ente-auth-auto-backup-');
+    return isAccountBackup(fileName, Configuration.instance.accountId);
   }
 }
 
@@ -375,4 +396,19 @@ class _BackupTarget {
   final String? iosBookmark;
 
   bool get isSaf => treeUri != null;
+}
+
+// Preserve legacy backup names while keeping pruning independent per account.
+String accountBackupPrefix(String accountId) =>
+    accountId == AccountStore.legacyAccountId
+    ? 'ente-auth-'
+    : 'ente-auth-$accountId-';
+
+bool isAccountBackup(String fileName, String accountId) {
+  final prefix = accountBackupPrefix(accountId);
+  return [
+    'daily',
+    'manual',
+    'auto',
+  ].any((kind) => fileName.startsWith('$prefix$kind-backup-'));
 }

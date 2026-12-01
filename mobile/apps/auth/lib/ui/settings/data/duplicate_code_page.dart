@@ -1,3 +1,5 @@
+import 'package:ente_auth/services/account_operation_gate.dart';
+import 'package:ente_auth/services/accounts/account_service.dart';
 import 'package:ente_auth/services/deduplication_service.dart';
 import 'package:ente_auth/store/code_store.dart';
 import 'package:ente_auth/ui/code_widget.dart';
@@ -18,6 +20,12 @@ class DuplicateCodePage extends StatefulWidget {
 }
 
 class _DuplicateCodePageState extends State<DuplicateCodePage> {
+  final _accountGeneration = AccountService.instance.generation;
+
+  bool get _isCurrentAccount =>
+      !AccountService.instance.isSwitching &&
+      _accountGeneration == AccountService.instance.generation;
+
   final Logger _logger = Logger('DuplicateCodePage');
   final Set<int> selectedGroups = <int>{};
   late final List<DuplicateCodes> _duplicateCodes;
@@ -167,7 +175,7 @@ class _DuplicateCodePageState extends State<DuplicateCodePage> {
           context,
           context.strings.deleteCodeAuthMessage,
         );
-    if (!isAuthSuccessful || !mounted) return;
+    if (!isAuthSuccessful || !mounted || !_isCurrentAccount) return;
 
     final trashed = await showBottomSheetComponent<bool>(
       context: context,
@@ -194,24 +202,29 @@ class _DuplicateCodePageState extends State<DuplicateCodePage> {
         ),
       ),
     );
-    if (trashed == true && mounted) Navigator.of(context).pop();
+    if (trashed == true && mounted && _isCurrentAccount) {
+      Navigator.of(context).pop();
+    }
   }
 
   Future<bool> _trashSelectedDuplicates() async {
+    if (!mounted || !_isCurrentAccount) return false;
     try {
-      for (final index in selectedGroups) {
-        final codes = _duplicateCodes[index].codes;
-        for (var codeIndex = 1; codeIndex < codes.length; codeIndex++) {
-          final code = codes[codeIndex];
-          await CodeStore.instance.addCode(
-            code.copyWith(display: code.display.copyWith(trashed: true)),
-          );
+      await AccountOperationGate.instance.run(() async {
+        for (final index in selectedGroups) {
+          final codes = _duplicateCodes[index].codes;
+          for (var codeIndex = 1; codeIndex < codes.length; codeIndex++) {
+            final code = codes[codeIndex];
+            await CodeStore.instance.addCode(
+              code.copyWith(display: code.display.copyWith(trashed: true)),
+            );
+          }
         }
-      }
+      });
       return true;
     } catch (error, stackTrace) {
       _logger.severe('Failed to trash duplicate codes', error, stackTrace);
-      if (mounted) {
+      if (mounted && _isCurrentAccount) {
         showGenericErrorDialog(context: context, error: error).ignore();
       }
       return false;

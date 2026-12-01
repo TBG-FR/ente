@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:ente_auth/ente_theme_data.dart';
 import 'package:ente_auth/models/code.dart';
+import 'package:ente_auth/services/accounts/account_service.dart';
 import 'package:ente_auth/services/local_backup_service.dart';
 import 'package:ente_auth/store/code_store.dart';
 import 'package:ente_auth/theme/ente_theme.dart';
@@ -25,6 +26,11 @@ class RawCodesViewer extends StatefulWidget {
 class _RawCodesViewerState extends State<RawCodesViewer> {
   final Logger _logger = Logger('RawCodesViewer');
   late final List<Code> _errors;
+  final _accountGeneration = AccountService.instance.generation;
+
+  bool get _isCurrentAccount =>
+      !AccountService.instance.isSwitching &&
+      _accountGeneration == AccountService.instance.generation;
 
   @override
   void initState() {
@@ -62,6 +68,7 @@ class _RawCodesViewerState extends State<RawCodesViewer> {
   }
 
   Future<void> _confirmDelete(Code code) async {
+    if (!mounted || !_isCurrentAccount) return;
     FocusScope.of(context).requestFocus();
     final l10n = context.strings;
     final result = await showChoiceActionSheet(
@@ -71,30 +78,33 @@ class _RawCodesViewerState extends State<RawCodesViewer> {
       firstButtonLabel: l10n.delete,
       isCritical: true,
     );
-    if (result?.action != ButtonAction.first || !mounted) {
+    if (result?.action != ButtonAction.first ||
+        !mounted ||
+        !_isCurrentAccount) {
       return;
     }
     final isAuthSuccessful = await LocalAuthenticationService.instance
         .requestLocalAuthentication(context, l10n.deleteCodeAuthMessage);
-    if (!isAuthSuccessful) {
+    if (!isAuthSuccessful || !mounted || !_isCurrentAccount) {
       return;
     }
     await _deleteCode(code);
   }
 
   Future<void> _deleteCode(Code code) async {
+    if (!mounted || !_isCurrentAccount) return;
     try {
       await CodeStore.instance.removeCode(code);
-      LocalBackupService.instance.triggerDailyBackupIfNeeded().ignore();
-      if (!mounted) {
+      if (!mounted || !_isCurrentAccount) {
         return;
       }
+      LocalBackupService.instance.triggerDailyBackupIfNeeded().ignore();
       setState(() {
         _errors.removeWhere((error) => error.generatedID == code.generatedID);
       });
     } catch (e, s) {
       _logger.severe('Failed to delete unparseable code', e, s);
-      if (mounted) {
+      if (mounted && _isCurrentAccount) {
         showGenericErrorDialog(context: context, error: e).ignore();
       }
     }

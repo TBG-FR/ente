@@ -37,19 +37,33 @@ class _PasswordReentryPageState extends State<PasswordReentryPage> {
   String? email;
   bool _passwordVisible = false;
   String? _volatilePassword;
+  late final int _accountGeneration;
+  Timer? _verifyTimer;
+
+  bool get _isCurrentAccount =>
+      _accountGeneration == widget.config.accountSessionGeneration;
 
   @override
   void initState() {
     super.initState();
+    _accountGeneration = widget.config.accountSessionGeneration;
     email = widget.config.getEmail();
     _volatilePassword = widget.config.getVolatilePassword();
     if (_volatilePassword != null) {
       _passwordController.text = _volatilePassword!;
-      Future.delayed(
+      _verifyTimer = Timer(
         Duration.zero,
         () => verifyPassword(_volatilePassword!, usingVolatilePassword: true),
       );
     }
+  }
+
+  @override
+  void dispose() {
+    _verifyTimer?.cancel();
+    _passwordController.dispose();
+    _volatilePassword = null;
+    super.dispose();
   }
 
   @override
@@ -102,9 +116,15 @@ class _PasswordReentryPageState extends State<PasswordReentryPage> {
     String password, {
     bool usingVolatilePassword = false,
   }) async {
+    if (!mounted || !_isCurrentAccount) return;
+    final generation = widget.config.accountSessionGeneration;
     FocusScope.of(context).unfocus();
     final dialog = createProgressDialog(context, context.strings.pleaseWait);
     await dialog.show();
+    if (!mounted || generation != widget.config.accountSessionGeneration) {
+      await dialog.hide();
+      return;
+    }
     if (usingVolatilePassword) {
       _logger.info("Using volatile password");
     }
@@ -116,12 +136,16 @@ class _PasswordReentryPageState extends State<PasswordReentryPage> {
             ? widget.keyEncryptionKey
             : null,
       );
+      if (!mounted || generation != widget.config.accountSessionGeneration) {
+        await dialog.hide();
+        return;
+      }
       unawaited(UserService.instance.autoAttributePendingSource());
       _registerSRPForExistingUsers(loginKey).ignore();
     } on AccountsError_KeyDerivation catch (e, s) {
       _logger.severe("Password verification failed", e, s);
       await dialog.hide();
-      if (!mounted) {
+      if (!mounted || generation != widget.config.accountSessionGeneration) {
         return;
       }
 
@@ -140,7 +164,7 @@ class _PasswordReentryPageState extends State<PasswordReentryPage> {
           ),
         ],
       );
-      if (result == true && mounted) {
+      if (result == true && mounted && _isCurrentAccount) {
         // ignore: unawaited_futures
         Navigator.of(context).push(
           MaterialPageRoute(
@@ -159,7 +183,7 @@ class _PasswordReentryPageState extends State<PasswordReentryPage> {
         _logger.severe("Password verification failed", e, s);
       }
       await dialog.hide();
-      if (!mounted) {
+      if (!mounted || generation != widget.config.accountSessionGeneration) {
         return;
       }
 
@@ -182,14 +206,14 @@ class _PasswordReentryPageState extends State<PasswordReentryPage> {
           ),
         ],
       );
-      if (result == true && mounted) {
+      if (result == true && mounted && _isCurrentAccount) {
         await sendLogs(context, "support@ente.com", postShare: () {});
       }
       return;
     }
     widget.config.resetVolatilePassword();
     await dialog.hide();
-    if (mounted) {
+    if (mounted && generation == widget.config.accountSessionGeneration) {
       unawaited(
         Navigator.of(context).pushAndRemoveUntil(
           MaterialPageRoute(
@@ -203,23 +227,29 @@ class _PasswordReentryPageState extends State<PasswordReentryPage> {
     }
   }
 
-  Future<void> _registerSRPForExistingUsers(Uint8List loginKey) async {
-    bool shouldSetupSRP = false;
-    try {
-      await UserService.instance.getSrpAttributes(email!);
-    } on AccountsError_SrpNotConfigured {
-      shouldSetupSRP = true;
-    } catch (e, s) {
-      _logger.severe("error while fetching attr", e, s);
-    }
-    if (shouldSetupSRP) {
-      try {
-        await UserService.instance.setupSrp(loginKey);
-      } catch (e, s) {
-        _logger.severe("error while setting up srp for existing users", e, s);
-      }
-    }
-  }
+  Future<void> _registerSRPForExistingUsers(Uint8List loginKey) =>
+      widget.config.withAccountOperation(() async {
+        if (!_isCurrentAccount) return;
+        bool shouldSetupSRP = false;
+        try {
+          await UserService.instance.getSrpAttributes(email!);
+        } on AccountsError_SrpNotConfigured {
+          shouldSetupSRP = true;
+        } catch (e, s) {
+          _logger.severe("error while fetching attr", e, s);
+        }
+        if (shouldSetupSRP) {
+          try {
+            await UserService.instance.setupSrp(loginKey);
+          } catch (e, s) {
+            _logger.severe(
+              "error while setting up srp for existing users",
+              e,
+              s,
+            );
+          }
+        }
+      });
 
   Widget _getBody() {
     final colorScheme = getEnteColorScheme(context);
@@ -332,14 +362,19 @@ class _PasswordReentryPageState extends State<PasswordReentryPage> {
                           GestureDetector(
                             behavior: HitTestBehavior.opaque,
                             onTap: () async {
+                              if (!mounted || !_isCurrentAccount) return;
                               final dialog = createProgressDialog(
                                 context,
                                 context.strings.pleaseWait,
                               );
                               await dialog.show();
+                              if (!mounted || !_isCurrentAccount) {
+                                await dialog.hide();
+                                return;
+                              }
                               await widget.config.logout();
                               await dialog.hide();
-                              if (mounted) {
+                              if (mounted && _isCurrentAccount) {
                                 Navigator.of(
                                   context,
                                 ).popUntil((route) => route.isFirst);

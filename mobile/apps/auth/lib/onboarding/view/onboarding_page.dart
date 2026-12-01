@@ -11,12 +11,16 @@ import 'package:ente_auth/app/view/app.dart';
 import 'package:ente_auth/core/configuration.dart';
 import 'package:ente_auth/events/trigger_logout_event.dart';
 import 'package:ente_auth/locale.dart';
+import 'package:ente_auth/services/accounts/account_service.dart';
+import 'package:ente_auth/services/accounts/account_store.dart';
 import 'package:ente_auth/theme/colors.dart';
 import 'package:ente_auth/theme/ente_theme.dart';
+import 'package:ente_auth/ui/account/account_switcher_page.dart';
 import 'package:ente_auth/ui/account/logout_dialog.dart';
 import 'package:ente_auth/ui/components/dialog_widget.dart';
 import 'package:ente_auth/ui/home/widgets/rounded_action_buttons.dart';
 import 'package:ente_auth/ui/home_page.dart';
+import 'package:ente_auth/ui/settings/components/auth_settings_navigation.dart';
 import 'package:ente_auth/ui/settings/developer_settings_widget.dart';
 import 'package:ente_auth/ui/settings/language_picker.dart';
 import 'package:ente_auth/utils/debug_build_flags.dart';
@@ -191,17 +195,34 @@ class _OnboardingPageState extends State<OnboardingPage> {
                       ),
                     ),
                     const SizedBox(height: 12),
-                    TextButton(
-                      onPressed: _optForOfflineMode,
-                      child: Text(
-                        l10n.useOffline,
-                        style: textTheme.bodyBold.copyWith(
-                          color: Colors.white.withValues(alpha: 0.85),
-                          decoration: TextDecoration.underline,
-                          decorationColor: Colors.white,
+                    if (!AccountStore.instance.hasPendingAccount) ...[
+                      if (AccountStore.instance.accounts.isEmpty)
+                        TextButton(
+                          onPressed: _optForOfflineMode,
+                          child: Text(
+                            l10n.useOffline,
+                            style: textTheme.bodyBold.copyWith(
+                              color: Colors.white.withValues(alpha: 0.85),
+                              decoration: TextDecoration.underline,
+                              decorationColor: Colors.white,
+                            ),
+                          ),
                         ),
-                      ),
-                    ),
+                      if (AccountStore.instance.accounts.isNotEmpty)
+                        TextButton(
+                          key: const ValueKey('auth_onboarding_switch_account'),
+                          onPressed: () => pushAuthSettingsPage(
+                            context,
+                            const AccountSwitcherPage(),
+                          ),
+                          child: Text(
+                            l10n.authSwitchAccount,
+                            style: textTheme.bodyBold.copyWith(
+                              color: Colors.white,
+                            ),
+                          ),
+                        ),
+                    ],
                     const SizedBox(height: 16),
                     const DeveloperSettingsWidget(),
                   ],
@@ -482,7 +503,19 @@ class _OnboardingPageState extends State<OnboardingPage> {
     );
   }
 
-  void _navigateToSignInPage() {
+  Future<void> _navigateToSignInPage() async {
+    final accounts = AccountStore.instance;
+    if (!accounts.hasPendingAccount &&
+        accounts.accounts.any(
+          (account) => account.id != accounts.activeAccountId,
+        )) {
+      try {
+        await AccountService.instance.beginAddAccount();
+      } catch (_) {
+        // The app-level error banner remains visible after routes are replaced.
+      }
+      return;
+    }
     Widget page;
     if (Configuration.instance.getEncryptedToken() == null) {
       page = LoginPage(Configuration.instance);

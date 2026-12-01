@@ -6,6 +6,7 @@ import 'package:ente_auth/events/codes_updated_event.dart';
 import 'package:ente_auth/models/authenticator/entity_result.dart';
 import 'package:ente_auth/models/code.dart';
 import 'package:ente_auth/models/code_parse_error.dart';
+import 'package:ente_auth/services/account_operation_gate.dart';
 import 'package:ente_auth/services/authenticator_service.dart';
 import 'package:ente_auth/store/offline_authenticator_db.dart';
 import 'package:ente_events/event_bus.dart';
@@ -17,6 +18,7 @@ class CodeStore {
 
   CodeStore._privateConstructor();
 
+  final _gate = AccountOperationGate.instance;
   late AuthenticatorService _authenticatorService;
   final Map<int, Code> _cacheCodes = {};
   final _logger = Logger("CodeStore");
@@ -25,7 +27,9 @@ class CodeStore {
     _authenticatorService = AuthenticatorService.instance;
   }
 
-  Future<bool> saveUpadedIndexes(List<Code> codes) async {
+  void clearCache() => _cacheCodes.clear();
+
+  Future<bool> saveUpadedIndexes(List<Code> codes) => _gate.run(() async {
     int changedCount = 0;
     final existingAllCodes = await getAllCodes();
     final existingPosition = {};
@@ -64,13 +68,13 @@ class CodeStore {
     }
 
     return true;
-  }
+  });
 
   Future<List<Code>> getAllCodes({
     AccountMode? accountMode,
     bool sortCodes = true,
     bool requireCompleteRead = false,
-  }) async {
+  }) => _gate.run(() async {
     _cacheCodes.clear();
     final mode = accountMode ?? _authenticatorService.getAccountMode();
     final List<EntityResult> entities = await _authenticatorService.getEntities(
@@ -121,14 +125,14 @@ class CodeStore {
     }
 
     return codes;
-  }
+  });
 
   Future<AddResult> addCode(
     Code code, {
     bool shouldSync = true,
     AccountMode? accountMode,
     List<Code>? existingAllCodes,
-  }) async {
+  }) => _gate.run(() async {
     final mode = accountMode ?? _authenticatorService.getAccountMode();
     final allCodes = existingAllCodes ?? (await getAllCodes(accountMode: mode));
     bool isExistingCode = false;
@@ -168,17 +172,18 @@ class CodeStore {
     }
     Bus.instance.fire(CodesUpdatedEvent());
     return result;
-  }
+  });
 
-  Future<void> removeCode(Code code, {AccountMode? accountMode}) async {
-    final mode = accountMode ?? _authenticatorService.getAccountMode();
-    await _authenticatorService.deleteEntry(code.generatedID!, mode);
-    Bus.instance.fire(CodesUpdatedEvent());
-  }
+  Future<void> removeCode(Code code, {AccountMode? accountMode}) =>
+      _gate.run(() async {
+        final mode = accountMode ?? _authenticatorService.getAccountMode();
+        await _authenticatorService.deleteEntry(code.generatedID!, mode);
+        Bus.instance.fire(CodesUpdatedEvent());
+      });
 
   bool _isOfflineImportRunning = false;
 
-  Future<void> importOfflineCodes() async {
+  Future<void> importOfflineCodes() => _gate.run(() async {
     if (_isOfflineImportRunning) {
       return;
     }
@@ -242,9 +247,9 @@ class CodeStore {
     } finally {
       _isOfflineImportRunning = false;
     }
-  }
+  });
 
-  Future<String> getCodesForExport() async {
+  Future<String> getCodesForExport() => _gate.run(() async {
     final allCodes = await getAllCodes(sortCodes: false);
     String data = "";
     for (final code in allCodes) {
@@ -252,7 +257,7 @@ class CodeStore {
       data += "${code.toOTPAuthUrlFormat()}\n";
     }
     return data;
-  }
+  });
 }
 
 enum AddResult { newCode, duplicate, updateCode }

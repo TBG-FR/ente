@@ -54,8 +54,12 @@ class WatchService extends ChangeNotifier with WidgetsBindingObserver {
 
   String vaultScope() {
     final config = Configuration.instance;
-    if (config.hasConfiguredAccount()) return 'account:${config.getUserID()}';
-    return config.hasOptedForOfflineMode() ? 'offline' : 'none';
+    if (config.hasConfiguredAccount()) {
+      return 'account:${config.getHttpEndpoint()}:${config.getUserID()}';
+    }
+    return config.hasOptedForOfflineMode()
+        ? 'offline:${config.accountId}'
+        : 'none';
   }
 
   WatchState state = const WatchState();

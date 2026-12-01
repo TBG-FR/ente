@@ -3,8 +3,10 @@ import 'dart:io';
 import 'package:ente_accounts/services/user_service.dart';
 import 'package:ente_auth/core/configuration.dart';
 import 'package:ente_auth/onboarding/view/onboarding_page.dart';
+import 'package:ente_auth/services/accounts/account_store.dart';
 import 'package:ente_auth/services/review_service.dart';
 import 'package:ente_auth/store/code_store.dart';
+import 'package:ente_auth/ui/account/account_switcher_page.dart';
 import 'package:ente_auth/ui/settings/about_settings_page.dart';
 import 'package:ente_auth/ui/settings/account_settings_page.dart';
 import 'package:ente_auth/ui/settings/components/auth_settings_navigation.dart';
@@ -65,6 +67,18 @@ class SettingsPage extends StatelessWidget {
   }) {
     final l10n = context.strings;
     final contents = <Widget>[];
+    if (hasLoggedIn || AccountStore.instance.accounts.isNotEmpty) {
+      contents.addAll([
+        SettingsItem(
+          title: l10n.authSwitchAccount,
+          icon: HugeIcons.strokeRoundedUser,
+          semanticsIdentifier: 'auth_settings_switch_account',
+          onTap: () =>
+              pushAuthSettingsPage(context, const AccountSwitcherPage()),
+        ),
+        const SizedBox(height: Spacing.sm),
+      ]);
+    }
     if (hasLoggedIn) {
       contents.add(
         SettingsItem(

@@ -35,6 +35,7 @@ class BillingService {
   Future<void> init() async {}
 
   void clearCache() {
+    _cachedSubscription = null;
     _future = null;
   }
 
@@ -90,23 +91,24 @@ class BillingService {
     }
   }
 
-  Future<Subscription> getSubscription() async {
-    if (_cachedSubscription == null) {
-      try {
-        final response = await _dio.get(
-          "${_config.getHttpEndpoint()}/billing/subscription",
-          options: Options(headers: {"X-Auth-Token": _config.getToken()}),
-        );
-        _cachedSubscription = Subscription.fromMap(
-          response.data["subscription"],
-        );
-      } on DioException catch (e, s) {
-        _logger.severe(e, s);
-        rethrow;
-      }
-    }
-    return _cachedSubscription!;
-  }
+  Future<Subscription> getSubscription() =>
+      _config.withAccountOperation(() async {
+        if (_cachedSubscription == null) {
+          try {
+            final response = await _dio.get(
+              "${_config.getHttpEndpoint()}/billing/subscription",
+              options: Options(headers: {"X-Auth-Token": _config.getToken()}),
+            );
+            _cachedSubscription = Subscription.fromMap(
+              response.data["subscription"],
+            );
+          } on DioException catch (e, s) {
+            _logger.severe(e, s);
+            rethrow;
+          }
+        }
+        return _cachedSubscription!;
+      });
 
   Future<Subscription> cancelStripeSubscription() async {
     try {

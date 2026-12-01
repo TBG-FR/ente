@@ -1,5 +1,7 @@
 import 'dart:typed_data';
 
+import 'package:ente_auth/services/account_operation_gate.dart';
+
 import 'package:ente_auth/src/rust/api/import_api.dart' as rust;
 import 'package:ente_auth/ui/settings/data/import/import_file_cleanup.dart';
 import 'package:ente_auth/ui/settings/data/import/import_flow.dart';
@@ -27,6 +29,7 @@ Future<void> showEncryptedImportInstruction(BuildContext context) async {
 
 Future<void> _decryptExportData(BuildContext context, Uint8List export) async {
   final l10n = context.strings;
+  final generation = AccountOperationGate.instance.generation;
   bool shouldRetry = false;
   int? importedCodeCount;
   await showTextInputDialog(
@@ -54,6 +57,10 @@ Future<void> _decryptExportData(BuildContext context, Uint8List export) async {
             source: 'Ente Auth backup',
           ),
         );
+        if (!context.mounted ||
+            generation != AccountOperationGate.instance.generation) {
+          return;
+        }
         importedCodeCount = await saveImportedCodes(parsedCodes);
         await progressDialog.hide();
       } on rust.ImportError_IncorrectPassword catch (e, s) {
@@ -86,6 +93,7 @@ Future<void> _decryptExportData(BuildContext context, Uint8List export) async {
 }
 
 Future<void> _pickEnteJsonFile(BuildContext context) async {
+  final generation = AccountOperationGate.instance.generation;
   FilePickerResult? result = await FilePicker.pickFiles();
   if (result == null) {
     return;
@@ -95,7 +103,10 @@ Future<void> _pickEnteJsonFile(BuildContext context) async {
     if (!context.mounted) return;
     final bytes = await readPickedImportFileAsBytes(result.files.single.path!);
     runRustImport(() => rust.validateEnteBackup(input: bytes));
-    if (!context.mounted) return;
+    if (!context.mounted ||
+        generation != AccountOperationGate.instance.generation) {
+      return;
+    }
     await _decryptExportData(context, bytes);
   } catch (e) {
     if (!context.mounted) return;

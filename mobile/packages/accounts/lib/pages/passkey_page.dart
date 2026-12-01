@@ -43,20 +43,28 @@ class PasskeyPage extends StatefulWidget {
 
 class _PasskeyPageState extends State<PasskeyPage> {
   final Logger _logger = Logger("PasskeyPage");
+  late final int _accountGeneration;
+  StreamSubscription<String>? _deepLinkSubscription;
+
+  bool get _isCurrentAccount =>
+      _accountGeneration == widget.config.accountSessionGeneration;
 
   @override
   void initState() {
+    super.initState();
+    _accountGeneration = widget.config.accountSessionGeneration;
     launchPasskey();
     _initDeepLinks();
-    super.initState();
   }
 
   @override
   void dispose() {
+    _deepLinkSubscription?.cancel();
     super.dispose();
   }
 
   Future<void> launchPasskey() async {
+    if (!mounted || !_isCurrentAccount) return;
     await launchUrlString(
       "${widget.accountsUrl}/passkeys/verify?"
       "passkeySessionID=${widget.sessionID}"
@@ -67,13 +75,15 @@ class _PasskeyPageState extends State<PasskeyPage> {
   }
 
   Future<void> checkStatus() async {
+    if (!mounted || !_isCurrentAccount) return;
+    final generation = widget.config.accountSessionGeneration;
     Map<String, dynamic>? response;
     try {
       response = await UserService.instance.getTokenForPasskeySession(
         widget.sessionID,
       );
     } on AccountsError_SessionExpired {
-      if (!mounted) {
+      if (!mounted || generation != widget.config.accountSessionGeneration) {
         return;
       }
       await showAlertBottomSheet(
@@ -82,15 +92,18 @@ class _PasskeyPageState extends State<PasskeyPage> {
         message: context.strings.loginSessionExpiredDetails,
         assetPath: 'assets/warning-grey.png',
       );
-      if (mounted) {
+      if (mounted && generation == widget.config.accountSessionGeneration) {
         Navigator.of(context).pop();
       }
       return;
     } catch (e, s) {
       _logger.severe("failed to check status", e, s);
-      if (mounted) {
+      if (mounted && generation == widget.config.accountSessionGeneration) {
         showGenericErrorDialog(context: context, error: e).ignore();
       }
+      return;
+    }
+    if (!mounted || generation != widget.config.accountSessionGeneration) {
       return;
     }
     if (response == null) {
@@ -100,14 +113,15 @@ class _PasskeyPageState extends State<PasskeyPage> {
       return;
     }
     await UserService.instance.onPassKeyVerified(
-      mounted ? context : null,
+      context,
       response,
       keyEncryptionKey: widget.keyEncryptionKey,
     );
   }
 
   Future<void> _handleDeeplink(String? link) async {
-    if (!context.mounted ||
+    if (!mounted ||
+        !_isCurrentAccount ||
         widget.config.hasConfiguredAccount() ||
         link == null) {
       _logger.warning('ignored deeplink: contextMounted ${context.mounted}');
@@ -136,7 +150,7 @@ class _PasskeyPageState extends State<PasskeyPage> {
         final res = utf8.decode(base64.decode(base64String));
         final json = jsonDecode(res) as Map<String, dynamic>;
         await UserService.instance.onPassKeyVerified(
-          mounted ? context : null,
+          context,
           json,
           keyEncryptionKey: widget.keyEncryptionKey,
         );
@@ -147,7 +161,7 @@ class _PasskeyPageState extends State<PasskeyPage> {
       }
     } catch (e, s) {
       _logger.severe('passKey: failed to handle deeplink', e, s);
-      if (mounted) {
+      if (mounted && _isCurrentAccount) {
         showGenericErrorDialog(context: context, error: e).ignore();
       }
     }
@@ -155,7 +169,7 @@ class _PasskeyPageState extends State<PasskeyPage> {
 
   Future<bool> _initDeepLinks() async {
     final appLinks = AppLinks();
-    appLinks.stringLinkStream.listen(
+    _deepLinkSubscription = appLinks.stringLinkStream.listen(
       _handleDeeplink,
       onError: (err) {
         _logger.severe(err);

@@ -1,3 +1,4 @@
+import 'package:ente_auth/core/configuration.dart';
 import 'package:ente_auth/events/icons_changed_event.dart';
 import 'package:ente_auth/services/watch/service.dart';
 import 'package:ente_auth/utils/debug_build_flags.dart';
@@ -36,17 +37,33 @@ class PreferenceService {
     _prefs = await SharedPreferences.getInstance();
   }
 
-  String get lastSelectedTag => _prefs.getString("lastSelectedTag") ?? "";
+  String get lastSelectedTag =>
+      _prefs.getString(
+        Configuration.instance.accountStorageKey("lastSelectedTag"),
+      ) ??
+      "";
   set lastSelectedTag(String tag) {
     if (lastSelectedTag != tag) {
-      _prefs.setString("lastSelectedTag", tag).ignore();
+      _prefs
+          .setString(
+            Configuration.instance.accountStorageKey("lastSelectedTag"),
+            tag,
+          )
+          .ignore();
     }
   }
 
-  List<String> tagOrder() => _prefs.getStringList("tagOrder") ?? [];
+  List<String> tagOrder() =>
+      _prefs.getStringList(
+        Configuration.instance.accountStorageKey("tagOrder"),
+      ) ??
+      [];
 
   Future<void> setTagOrder(List<String> order) async {
-    await _prefs.setStringList("tagOrder", order);
+    await _prefs.setStringList(
+      Configuration.instance.accountStorageKey("tagOrder"),
+      order,
+    );
   }
 
   bool hasShownCoachMark() {
@@ -166,18 +183,26 @@ class PreferenceService {
 
   // Offset TOTP calculations when the device clock is wrong.
   int timeOffsetInMilliSeconds() {
-    return _prefs.getInt(kLocalTimeOffsetKey) ?? 0;
+    return _prefs.getInt(
+          Configuration.instance.accountStorageKey(kLocalTimeOffsetKey),
+        ) ??
+        0;
   }
 
   void computeAndStoreTimeOffset(int? epochTimeInMicroseconds) {
     if (epochTimeInMicroseconds == null) {
-      _prefs.remove(kLocalTimeOffsetKey);
+      _prefs.remove(
+        Configuration.instance.accountStorageKey(kLocalTimeOffsetKey),
+      );
       return;
     }
     int serverEpochTimeInMilliSecond = epochTimeInMicroseconds ~/ 1000;
     int localEpochTimeInMilliSecond = DateTime.now().millisecondsSinceEpoch;
     int localEpochOffset =
         serverEpochTimeInMilliSecond - localEpochTimeInMilliSecond;
-    _prefs.setInt(kLocalTimeOffsetKey, localEpochOffset);
+    _prefs.setInt(
+      Configuration.instance.accountStorageKey(kLocalTimeOffsetKey),
+      localEpochOffset,
+    );
   }
 }
