@@ -24,15 +24,37 @@ class RecoveryPage extends StatefulWidget {
 
 class _RecoveryPageState extends State<RecoveryPage> {
   final _recoveryKey = TextEditingController();
+  late final int _accountGeneration;
+
+  bool get _isCurrentAccount =>
+      _accountGeneration == widget.config.accountSessionGeneration;
+
+  @override
+  void initState() {
+    super.initState();
+    _accountGeneration = widget.config.accountSessionGeneration;
+  }
+
+  @override
+  void dispose() {
+    _recoveryKey.dispose();
+    super.dispose();
+  }
 
   Future<void> onPressed() async {
+    if (!mounted || !_isCurrentAccount) return;
     FocusScope.of(context).unfocus();
+    final recoveryKey = _recoveryKey.text.trim();
     final dialog = createProgressDialog(context, "Decrypting...");
     await dialog.show();
-    try {
-      await UserService.instance.recoverAccount(_recoveryKey.text.trim());
+    if (!mounted || !_isCurrentAccount) {
       await dialog.hide();
-      if (!mounted) {
+      return;
+    }
+    try {
+      await UserService.instance.recoverAccount(recoveryKey);
+      await dialog.hide();
+      if (!mounted || !_isCurrentAccount) {
         return;
       }
       showToast(context, "Recovery successful!");
@@ -52,7 +74,7 @@ class _RecoveryPageState extends State<RecoveryPage> {
       );
     } catch (e) {
       await dialog.hide();
-      if (mounted) {
+      if (mounted && _isCurrentAccount) {
         await showAlertBottomSheet(
           context,
           title: context.strings.incorrectRecoveryKey,

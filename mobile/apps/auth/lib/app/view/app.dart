@@ -1,14 +1,18 @@
 import 'dart:async';
 
+import 'package:ente_accounts/pages/login_page.dart';
 import 'package:ente_accounts/services/user_service.dart';
 import 'package:ente_auth/core/configuration.dart';
 import 'package:ente_auth/ente_theme_data.dart';
 import 'package:ente_auth/locale.dart';
 import 'package:ente_auth/onboarding/view/onboarding_page.dart';
+import 'package:ente_auth/services/accounts/account_service.dart';
+import 'package:ente_auth/services/accounts/account_store.dart';
 import 'package:ente_auth/services/auth_theme_preferences.dart';
 import 'package:ente_auth/services/authenticator_service.dart';
 import 'package:ente_auth/services/update_service.dart';
 import 'package:ente_auth/services/window_listener_service.dart';
+import 'package:ente_auth/ui/account/account_transition_view.dart';
 import 'package:ente_auth/ui/home_page.dart';
 import 'package:ente_auth/ui/settings/app_update_sheet.dart';
 import 'package:ente_events/event_bus.dart';
@@ -18,6 +22,7 @@ import 'package:ente_logging/logging.dart';
 import 'package:ente_strings/ente_strings.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 
 class App extends StatefulWidget {
@@ -53,6 +58,7 @@ class _AppState extends State<App> with WidgetsBindingObserver {
   late StreamSubscription<SignedOutEvent> _signedOutEvent;
   late StreamSubscription<SignedInEvent> _signedInEvent;
   late ThemeMode _themeMode;
+  int _navigatorGeneration = AccountService.instance.generation;
   Locale? locale;
   void setLocale(Locale newLocale) {
     setState(() {
@@ -72,6 +78,7 @@ class _AppState extends State<App> with WidgetsBindingObserver {
   @override
   void initState() {
     WidgetsBinding.instance.addObserver(this);
+    AccountService.instance.addListener(_onAccountChanged);
     _themeMode = widget.savedThemeMode;
 
     _signedOutEvent = Bus.instance.on<SignedOutEvent>().listen((event) {
@@ -104,16 +111,36 @@ class _AppState extends State<App> with WidgetsBindingObserver {
 
   @override
   void dispose() {
-    super.dispose();
-
+    WidgetsBinding.instance.removeObserver(this);
+    AccountService.instance.removeListener(_onAccountChanged);
     _signedOutEvent.cancel();
     _signedInEvent.cancel();
+    super.dispose();
   }
+
+  void _onAccountChanged() {
+    if (!mounted) return;
+    setState(() {
+      // The operation gate advances before storage changes. Replace routes
+      // only once configuration has finished loading (or rolling back).
+      if (!AccountService.instance.isSwitching) {
+        _navigatorGeneration = AccountService.instance.generation;
+      }
+    });
+  }
+
+  @override
+  Future<bool> didPopRoute() async => AccountService.instance.isSwitching;
+
+  @override
+  bool handleStartBackGesture(PredictiveBackEvent backEvent) =>
+      AccountService.instance.isSwitching;
 
   @override
   Future<void> didChangeAppLifecycleState(AppLifecycleState state) async {
     if (state == AppLifecycleState.resumed) {
-      if (Configuration.instance.hasConfiguredAccount()) {
+      if (!AccountService.instance.isSwitching &&
+          Configuration.instance.hasConfiguredAccount()) {
         AuthenticatorService.instance.onlineSync().ignore();
       }
     }
@@ -122,6 +149,7 @@ class _AppState extends State<App> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
+      key: ValueKey(_navigatorGeneration),
       title: "ente",
       themeMode: _themeMode,
       theme: lightThemeData,
@@ -145,6 +173,9 @@ class _AppState extends State<App> with WidgetsBindingObserver {
     return {
       "/": (context) {
         final config = Configuration.instance;
+        if (AccountStore.instance.hasPendingAccount) {
+          return LoginPage(config, showBackButton: false);
+        }
         if (config.hasConfiguredAccount()) {
           return const HomePage();
         }
@@ -181,7 +212,17 @@ class _AppState extends State<App> with WidgetsBindingObserver {
     }
 
     if (widget != null) {
-      return _wrapForMenubarMode(context, widget);
+      return _wrapForMenubarMode(
+        context,
+        AccountTransitionView(
+          isSwitching: AccountService.instance.isSwitching,
+          hasPendingAccount: AccountStore.instance.hasPendingAccount,
+          onCancel: AccountService.instance.cancelAddAccount,
+          hasAccountError: AccountService.instance.lastError != null,
+          onDismissError: AccountService.instance.clearError,
+          child: widget,
+        ),
+      );
     }
     throw StateError('widget is null');
   }

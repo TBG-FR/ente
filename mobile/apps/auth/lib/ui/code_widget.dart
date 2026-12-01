@@ -7,6 +7,7 @@ import 'package:ente_auth/ente_theme_data.dart';
 import 'package:ente_auth/events/multi_select_action_requested_event.dart';
 import 'package:ente_auth/models/code.dart';
 import 'package:ente_auth/onboarding/view/setup_enter_secret_key_page.dart';
+import 'package:ente_auth/services/accounts/account_service.dart';
 import 'package:ente_auth/services/local_backup_service.dart';
 import 'package:ente_auth/services/preference_service.dart';
 import 'package:ente_auth/store/code_display_store.dart';
@@ -60,6 +61,12 @@ class CodeWidget extends StatefulWidget {
 }
 
 class _CodeWidgetState extends State<CodeWidget> {
+  final _accountGeneration = AccountService.instance.generation;
+
+  bool get _isCurrentAccount =>
+      !AccountService.instance.isSwitching &&
+      _accountGeneration == AccountService.instance.generation;
+
   Timer? _everySecondTimer;
   final ValueNotifier<String> _currentCode = ValueNotifier<String>("");
   final ValueNotifier<String> _nextCode = ValueNotifier<String>("");
@@ -85,7 +92,7 @@ class _CodeWidgetState extends State<CodeWidget> {
     _everySecondTimer = Timer.periodic(const Duration(milliseconds: 500), (
       Timer t,
     ) {
-      if (!mounted) return;
+      if (!mounted || !_isCurrentAccount) return;
       int newStep = 0;
       int epochSeconds = DateTime.now().millisecondsSinceEpoch ~/ 1000;
       if (widget.code.type != Type.hotp) {
@@ -96,7 +103,7 @@ class _CodeWidgetState extends State<CodeWidget> {
       if (_codeTimeStep != newStep ||
           epochSeconds - lastRefreshTime > widget.code.period) {
         String newCode = _getCurrentOTP();
-        if (newCode != _currentCode.value && mounted) {
+        if (newCode != _currentCode.value && mounted && _isCurrentAccount) {
           _currentCode.value = newCode;
           if (widget.code.type.isTOTPCompatible) {
             _nextCode.value = _getNextTotp();
@@ -872,6 +879,7 @@ class _CodeWidgetState extends State<CodeWidget> {
   }
 
   void _copyCurrentOTPToClipboard() {
+    if (!mounted || !_isCurrentAccount) return;
     _copyToClipboard(
       _getCurrentOTP(),
       confirmationMessage: context.strings.copiedToClipboard,
@@ -880,6 +888,7 @@ class _CodeWidgetState extends State<CodeWidget> {
   }
 
   void _copyNextToClipboard() {
+    if (!mounted || !_isCurrentAccount) return;
     _copyToClipboard(
       _getNextTotp(),
       confirmationMessage: context.strings.copiedNextToClipboard,
@@ -888,6 +897,7 @@ class _CodeWidgetState extends State<CodeWidget> {
   }
 
   void _onNextHotpTapped() {
+    if (!mounted || !_isCurrentAccount) return;
     if (widget.code.type == Type.hotp) {
       CodeStore.instance
           .addCode(
@@ -901,7 +911,7 @@ class _CodeWidgetState extends State<CodeWidget> {
   Future<void> _updateCodeMetadata() async {
     if (widget.sortKey == null) return;
     Future.delayed(const Duration(milliseconds: 100), () {
-      if (mounted) {
+      if (mounted && _isCurrentAccount) {
         if (widget.sortKey == CodeSortKey.mostFrequentlyUsed ||
             widget.sortKey == CodeSortKey.recentlyUsed) {
           final display = widget.code.display;
@@ -925,7 +935,7 @@ class _CodeWidgetState extends State<CodeWidget> {
         .shouldMinimizeOnCopy();
 
     await Clipboard.setData(ClipboardData(text: content));
-    if (!mounted) return;
+    if (!mounted || !_isCurrentAccount) return;
     showToast(context, confirmationMessage);
     if (Platform.isAndroid && shouldMinimizeOnCopy) {
       // ignore: unawaited_futures
@@ -934,14 +944,16 @@ class _CodeWidgetState extends State<CodeWidget> {
   }
 
   Future<void> _onShowNotesPressed([bool? pop]) async {
-    if (mounted && pop == true) {
+    if (!mounted || !_isCurrentAccount) return;
+    if (mounted && _isCurrentAccount && pop == true) {
       Navigator.of(context).pop();
     }
     await showNotesDialog(context, widget.code.note);
   }
 
   Future<void> _onEditPressed([bool? pop]) async {
-    if (mounted && pop == true) {
+    if (!mounted || !_isCurrentAccount) return;
+    if (mounted && _isCurrentAccount && pop == true) {
       Navigator.of(context).pop();
     }
     bool isAuthSuccessful = await LocalAuthenticationService.instance
@@ -952,7 +964,7 @@ class _CodeWidgetState extends State<CodeWidget> {
     if (!isAuthSuccessful) {
       return;
     }
-    if (!mounted) return;
+    if (!mounted || !_isCurrentAccount) return;
     final Code? code = await Navigator.of(context).push(
       MaterialPageRoute(
         builder: (BuildContext context) {
@@ -960,13 +972,14 @@ class _CodeWidgetState extends State<CodeWidget> {
         },
       ),
     );
-    if (code != null) {
+    if (mounted && _isCurrentAccount && code != null) {
       await CodeStore.instance.addCode(code);
     }
   }
 
   Future<void> _onShowQrPressed([bool? pop]) async {
-    if (mounted && pop == true) {
+    if (!mounted || !_isCurrentAccount) return;
+    if (mounted && _isCurrentAccount && pop == true) {
       Navigator.of(context).pop();
     }
     bool isAuthSuccessful = await LocalAuthenticationService.instance
@@ -980,7 +993,7 @@ class _CodeWidgetState extends State<CodeWidget> {
         .replaceAll('algorithm=sha256', 'algorithm=SHA256')
         .replaceAll('algorithm=sha512', 'algorithm=SHA512');
 
-    if (!mounted) return;
+    if (!mounted || !_isCurrentAccount) return;
     await showBottomSheetComponent<void>(
       context: context,
       useRootNavigator: true,
@@ -999,10 +1012,11 @@ class _CodeWidgetState extends State<CodeWidget> {
   }
 
   Future<void> _onSharePressed([bool? pop]) async {
+    if (!mounted || !_isCurrentAccount) return;
     if (!widget.code.type.canShareCodes) {
       return;
     }
-    if (mounted && pop == true) {
+    if (mounted && _isCurrentAccount && pop == true) {
       Navigator.of(context).pop();
     }
     bool isAuthSuccessful = await LocalAuthenticationService.instance
@@ -1013,12 +1027,13 @@ class _CodeWidgetState extends State<CodeWidget> {
     if (!isAuthSuccessful) {
       return;
     }
-    if (!mounted) return;
+    if (!mounted || !_isCurrentAccount) return;
     showShareDialog(context, widget.code);
   }
 
   Future<void> _onPinPressed([bool? pop]) async {
-    if (mounted && pop == true) {
+    if (!mounted || !_isCurrentAccount) return;
+    if (mounted && _isCurrentAccount && pop == true) {
       Navigator.of(context).pop();
     }
     bool currentlyPinned = widget.code.isPinned;
@@ -1026,10 +1041,10 @@ class _CodeWidgetState extends State<CodeWidget> {
     final Code code = widget.code.copyWith(
       display: display.copyWith(pinned: !currentlyPinned),
     );
-    if (!mounted) return;
+    if (!mounted || !_isCurrentAccount) return;
     unawaited(
       CodeStore.instance.addCode(code).then((value) {
-        if (!mounted) return;
+        if (!mounted || !_isCurrentAccount) return;
         showToast(
           context,
           !currentlyPinned
@@ -1041,7 +1056,8 @@ class _CodeWidgetState extends State<CodeWidget> {
   }
 
   void _onDeletePressed([bool? pop]) async {
-    if (mounted && pop == true) {
+    if (!mounted || !_isCurrentAccount) return;
+    if (mounted && _isCurrentAccount && pop == true) {
       Navigator.of(context).pop();
     }
     if (!widget.code.isTrashed) {
@@ -1056,10 +1072,10 @@ class _CodeWidgetState extends State<CodeWidget> {
     if (!isAuthSuccessful) {
       return;
     }
-    if (!mounted) return;
+    if (!mounted || !_isCurrentAccount) return;
     FocusScope.of(context).requestFocus();
     final l10n = context.strings;
-    if (!mounted) return;
+    if (!mounted || !_isCurrentAccount) return;
     await showChoiceActionSheet(
       context,
       title: l10n.deleteCodeTitle,
@@ -1067,12 +1083,14 @@ class _CodeWidgetState extends State<CodeWidget> {
       firstButtonLabel: l10n.delete,
       isCritical: true,
       firstButtonOnTap: () async {
+        if (!mounted || !_isCurrentAccount) return;
         try {
           await CodeStore.instance.removeCode(widget.code);
+          if (!mounted || !_isCurrentAccount) return;
           LocalBackupService.instance.triggerDailyBackupIfNeeded().ignore();
         } catch (e, s) {
           logger.severe('Failed to delete code', e, s);
-          if (!mounted) return;
+          if (!mounted || !_isCurrentAccount) return;
           showGenericErrorDialog(context: context, error: e).ignore();
         }
       },
@@ -1080,7 +1098,8 @@ class _CodeWidgetState extends State<CodeWidget> {
   }
 
   void _onTrashPressed([bool? pop]) async {
-    if (mounted && pop == true) {
+    if (!mounted || !_isCurrentAccount) return;
+    if (mounted && _isCurrentAccount && pop == true) {
       Navigator.of(context).pop();
     }
     if (widget.code.isTrashed) {
@@ -1095,13 +1114,13 @@ class _CodeWidgetState extends State<CodeWidget> {
     if (!isAuthSuccessful) {
       return;
     }
-    if (!mounted) return;
+    if (!mounted || !_isCurrentAccount) return;
     FocusScope.of(context).requestFocus();
     final l10n = context.strings;
     final String issuerAccount = widget.code.account.isNotEmpty
         ? '${widget.code.issuer} (${widget.code.account})'
         : widget.code.issuer;
-    if (!mounted) return;
+    if (!mounted || !_isCurrentAccount) return;
     await showChoiceActionSheet(
       context,
       title: l10n.trashCode,
@@ -1109,6 +1128,7 @@ class _CodeWidgetState extends State<CodeWidget> {
       firstButtonLabel: l10n.trash,
       isCritical: true,
       firstButtonOnTap: () async {
+        if (!mounted || !_isCurrentAccount) return;
         try {
           final display = widget.code.display;
           final Code code = widget.code.copyWith(
@@ -1117,7 +1137,7 @@ class _CodeWidgetState extends State<CodeWidget> {
           await CodeStore.instance.addCode(code);
         } catch (e) {
           logger.severe('Failed to trash code: ${e.toString()}');
-          if (!mounted) return;
+          if (!mounted || !_isCurrentAccount) return;
           showGenericErrorDialog(context: context, error: e).ignore();
         }
       },
@@ -1125,7 +1145,8 @@ class _CodeWidgetState extends State<CodeWidget> {
   }
 
   void _onRestoreClicked([bool? pop]) async {
-    if (mounted && pop == true) {
+    if (!mounted || !_isCurrentAccount) return;
+    if (mounted && _isCurrentAccount && pop == true) {
       Navigator.of(context).pop();
     }
     if (!widget.code.isTrashed) {
@@ -1142,7 +1163,7 @@ class _CodeWidgetState extends State<CodeWidget> {
       await CodeStore.instance.addCode(code);
     } catch (e) {
       logger.severe('Failed to restore code: ${e.toString()}');
-      if (mounted) {
+      if (mounted && _isCurrentAccount) {
         showGenericErrorDialog(context: context, error: e).ignore();
       }
     }

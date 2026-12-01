@@ -11,6 +11,9 @@ Future<void> autoLogoutAlert(BuildContext context) async {
     debugPrint("Ignore event as already logging out");
     return;
   }
+  final config = Configuration.instance;
+  final generation = config.accountSessionGeneration;
+  bool isCurrent() => generation == config.accountSessionGeneration;
   try {
     showingLogoutDialog = true;
     final l10n = context.strings;
@@ -23,11 +26,11 @@ Future<void> autoLogoutAlert(BuildContext context) async {
       dismissButtonLabel: l10n.ok,
       useRootNavigator: true,
     );
-    if (!context.mounted) return;
+    if (!context.mounted || !isCurrent()) return;
 
     Navigator.of(context).popUntil((route) => route.isFirst);
     final pendingSyncCount = await AuthenticatorDB.instance.getNeedSyncCount();
-    if (!context.mounted) return;
+    if (!context.mounted || !isCurrent()) return;
     if (pendingSyncCount > 0) {
       // ignore: unawaited_futures
       showChoiceActionSheet(
@@ -37,6 +40,7 @@ Future<void> autoLogoutAlert(BuildContext context) async {
         firstButtonLabel: context.strings.yesLogout,
         isCritical: true,
         firstButtonOnTap: () async {
+          if (!context.mounted || !isCurrent()) return;
           await _logout(context, l10n);
         },
       );
@@ -51,8 +55,15 @@ Future<void> autoLogoutAlert(BuildContext context) async {
 }
 
 Future<void> _logout(BuildContext context, StringsLocalizations l10n) async {
+  final config = Configuration.instance;
+  final generation = config.accountSessionGeneration;
   final dialog = createProgressDialog(context, l10n.loggingOut);
   await dialog.show();
-  await Configuration.instance.logout();
-  await dialog.hide();
+  try {
+    if (context.mounted && generation == config.accountSessionGeneration) {
+      await config.logout();
+    }
+  } finally {
+    await dialog.hide();
+  }
 }

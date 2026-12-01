@@ -1,4 +1,9 @@
 {
+  "authSwitchAccount": "Switch account",
+  "authAddAccount": "Add account",
+  "authCurrentAccount": "Current account",
+  "authAddingAccount": "Adding an account",
+  "authAccountsDescription": "Each account has its own codes and backups. Only the selected account syncs.",
   "allCleanedUp": "All cleaned up!",
   "collectionCount": "{count, plural, one{{count} collection} other{{count} collections}}",
   "@collectionCount": {

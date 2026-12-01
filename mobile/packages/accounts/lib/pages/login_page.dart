@@ -13,8 +13,9 @@ import "package:styled_text/widgets/styled_text.dart";
 
 class LoginPage extends StatefulWidget {
   final BaseConfiguration config;
+  final bool showBackButton;
 
-  const LoginPage(this.config, {super.key});
+  const LoginPage(this.config, {super.key, this.showBackButton = true});
 
   @override
   State<LoginPage> createState() => _LoginPageState();
@@ -25,9 +26,15 @@ class _LoginPageState extends State<LoginPage> {
   String? _email;
   Color? _emailInputFieldColor;
   final Logger _logger = Logger('_LoginPageState');
+  late final int _accountGeneration;
+
+  bool get _isCurrentAccount =>
+      _accountGeneration == widget.config.accountSessionGeneration;
 
   Future<void> onPressed() async {
+    if (!mounted || !_isCurrentAccount) return;
     await UserService.instance.setEmail(_email!);
+    if (!mounted || !_isCurrentAccount) return;
     widget.config.resetVolatilePassword();
     SrpAttributes? attr;
     bool isEmailVerificationEnabled = true;
@@ -39,6 +46,7 @@ class _LoginPageState extends State<LoginPage> {
         _logger.severe('Error getting SRP attributes', e);
       }
     }
+    if (!mounted || !_isCurrentAccount) return;
     if (attr != null && !isEmailVerificationEnabled) {
       if (mounted) {
         await Navigator.of(context).push(
@@ -64,6 +72,7 @@ class _LoginPageState extends State<LoginPage> {
 
   @override
   void initState() {
+    _accountGeneration = widget.config.accountSessionGeneration;
     _email = widget.config.getEmail();
     super.initState();
   }
@@ -90,13 +99,16 @@ class _LoginPageState extends State<LoginPage> {
         backgroundColor: colorScheme.backgroundBase,
         centerTitle: true,
         title: const AccountAppBarLogo(),
-        leading: IconButton(
-          icon: const Icon(Icons.arrow_back),
-          color: getAccountAppBarColor(context),
-          onPressed: () {
-            Navigator.of(context).pop();
-          },
-        ),
+        automaticallyImplyLeading: widget.showBackButton,
+        leading: widget.showBackButton
+            ? IconButton(
+                icon: const Icon(Icons.arrow_back),
+                color: getAccountAppBarColor(context),
+                onPressed: () {
+                  Navigator.of(context).pop();
+                },
+              )
+            : null,
       ),
       body: _getBody(),
       floatingActionButton: DynamicFAB(

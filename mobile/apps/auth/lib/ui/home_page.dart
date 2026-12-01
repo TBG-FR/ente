@@ -13,12 +13,15 @@ import 'package:ente_auth/events/trigger_logout_event.dart';
 import 'package:ente_auth/models/code.dart';
 import 'package:ente_auth/onboarding/view/common/tag_chip.dart';
 import 'package:ente_auth/onboarding/view/setup_enter_secret_key_page.dart';
+import 'package:ente_auth/services/accounts/account_service.dart';
+import 'package:ente_auth/services/accounts/account_store.dart';
 import 'package:ente_auth/services/authenticator_service.dart';
 import 'package:ente_auth/services/local_backup_service.dart';
 import 'package:ente_auth/services/preference_service.dart';
 import 'package:ente_auth/store/code_display_store.dart';
 import 'package:ente_auth/store/code_store.dart';
 import 'package:ente_auth/theme/ente_theme.dart';
+import 'package:ente_auth/ui/account/account_switcher_page.dart';
 import 'package:ente_auth/ui/account/logout_dialog.dart';
 import 'package:ente_auth/ui/code_error_widget.dart';
 import 'package:ente_auth/ui/code_widget.dart';
@@ -38,6 +41,7 @@ import 'package:ente_auth/ui/home/widgets/auth_logo_widget.dart';
 import 'package:ente_auth/ui/home/widgets/home_search_field.dart';
 import 'package:ente_auth/ui/reorder_codes_page.dart';
 import 'package:ente_auth/ui/scanner_page.dart';
+import 'package:ente_auth/ui/settings/components/auth_settings_navigation.dart';
 import 'package:ente_auth/ui/settings/data/import/google_auth_import.dart';
 import 'package:ente_auth/ui/settings/data/import/import_success.dart';
 import 'package:ente_auth/ui/settings_page.dart';
@@ -87,6 +91,13 @@ String addedCodeFocusSearchQuery(Code code) {
 
 class _HomePageState extends State<HomePage> {
   final _codeDisplayStore = CodeDisplayStore.instance;
+  final _accountGeneration = AccountService.instance.generation;
+  Timer? _offlineImportTimer;
+
+  bool get _isCurrentAccount =>
+      !AccountService.instance.isSwitching &&
+      _accountGeneration == AccountService.instance.generation;
+
   late final _settingsPage = SettingsPage(
     emailNotifier: UserService.instance.emailValueNotifier,
     scaffoldKey: scaffoldKey,
@@ -129,6 +140,7 @@ class _HomePageState extends State<HomePage> {
   @override
   void initState() {
     super.initState();
+    AccountService.instance.addListener(_onAccountStateChanged);
     _codeSortKey = PreferenceService.instance.codeSortKey();
     _textController.addListener(_applyFilteringAndRefresh);
     _loadCodes();
@@ -142,22 +154,31 @@ class _HomePageState extends State<HomePage> {
     _triggerLogoutEvent = Bus.instance.on<TriggerLogoutEvent>().listen((
       event,
     ) async {
-      if (!mounted) return;
+      if (!mounted || !_isCurrentAccount) return;
       await autoLogoutAlert(context);
     });
 
     _initDeepLinks();
-    Future.delayed(
-      const Duration(seconds: 1),
-      () async => await CodeStore.instance.importOfflineCodes(),
-    );
+    _offlineImportTimer = Timer(const Duration(seconds: 1), () {
+      if (mounted && _isCurrentAccount) {
+        unawaited(CodeStore.instance.importOfflineCodes());
+      }
+    });
     _iconsChangedEvent = Bus.instance.on<IconsChangedEvent>().listen((event) {
-      setState(() {});
+      if (mounted && _isCurrentAccount) setState(() {});
     });
     _showSearchBox = _autoFocusSearch;
 
     searchBoxFocusNode = FocusNode();
     ServicesBinding.instance.keyboard.addHandler(_handleKeyEvent);
+  }
+
+  void _onAccountStateChanged() {
+    if (mounted && _isCurrentAccount) _loadCodes();
+  }
+
+  void _clearSelection() {
+    if (mounted && _isCurrentAccount) _codeDisplayStore.clearSelection();
   }
 
   void _onAddTagPressed() {
@@ -176,12 +197,12 @@ class _HomePageState extends State<HomePage> {
         return AddTagSheet(selectedCodes: selectedCodes);
       },
     ).then((_) {
-      _codeDisplayStore.clearSelection();
+      _clearSelection();
     });
   }
 
   Future<void> _saveCodesWithSingleSync(List<Code> updatedCodes) async {
-    if (updatedCodes.isEmpty) {
+    if (!mounted || !_isCurrentAccount || updatedCodes.isEmpty) {
       return;
     }
     final results = await Future.wait(
@@ -189,7 +210,9 @@ class _HomePageState extends State<HomePage> {
         (code) => CodeStore.instance.addCode(code, shouldSync: false),
       ),
     );
-    if (results.any((result) => result != AddResult.duplicate)) {
+    if (mounted &&
+        _isCurrentAccount &&
+        results.any((result) => result != AddResult.duplicate)) {
       AuthenticatorService.instance.onlineSync().ignore();
     }
   }
@@ -214,11 +237,11 @@ class _HomePageState extends State<HomePage> {
           .toList();
       await _saveCodesWithSingleSync(updatedCodes);
     } catch (e) {
-      if (mounted) {
+      if (mounted && _isCurrentAccount) {
         showGenericErrorDialog(context: context, error: e).ignore();
       }
     } finally {
-      _codeDisplayStore.clearSelection();
+      _clearSelection();
     }
   }
 
@@ -235,9 +258,9 @@ class _HomePageState extends State<HomePage> {
 
     if (!isAuthSuccessful) return;
 
-    if (!mounted) return;
+    if (!mounted || !_isCurrentAccount) return;
     FocusScope.of(context).requestFocus();
-    if (!mounted) return;
+    if (!mounted || !_isCurrentAccount) return;
     await showChoiceActionSheet(
       context,
       title: l10n.deleteCodeTitle,
@@ -252,14 +275,15 @@ class _HomePageState extends State<HomePage> {
                   .toList() ??
               [];
           for (final code in codesToDelete) {
+            if (!mounted || !_isCurrentAccount) return;
             await CodeStore.instance.removeCode(code);
           }
         } catch (e) {
-          if (mounted) {
+          if (mounted && _isCurrentAccount) {
             showGenericErrorDialog(context: context, error: e).ignore();
           }
         } finally {
-          _codeDisplayStore.clearSelection();
+          _clearSelection();
         }
       },
     );
@@ -377,11 +401,11 @@ class _HomePageState extends State<HomePage> {
       await _saveCodesWithSingleSync(updatedCodes);
     } catch (e, s) {
       _logger.severe('Failed to update pin state for selected code(s)', e, s);
-      if (mounted) {
+      if (mounted && _isCurrentAccount) {
         showGenericErrorDialog(context: context, error: e).ignore();
       }
     } finally {
-      _codeDisplayStore.clearSelection();
+      _clearSelection();
     }
   }
 
@@ -421,11 +445,11 @@ class _HomePageState extends State<HomePage> {
       await _saveCodesWithSingleSync(updatedCodes);
     } catch (e, s) {
       _logger.severe('Failed to unpin selected code(s)', e, s);
-      if (mounted) {
+      if (mounted && _isCurrentAccount) {
         showGenericErrorDialog(context: context, error: e).ignore();
       }
     } finally {
-      _codeDisplayStore.clearSelection();
+      _clearSelection();
     }
   }
 
@@ -441,9 +465,9 @@ class _HomePageState extends State<HomePage> {
         );
     if (!isAuthSuccessful) return;
 
-    if (!mounted) return;
+    if (!mounted || !_isCurrentAccount) return;
     FocusScope.of(context).requestFocus();
-    if (!mounted) return;
+    if (!mounted || !_isCurrentAccount) return;
     await showChoiceActionSheet(
       context,
       title: l10n.trashCode,
@@ -479,11 +503,11 @@ class _HomePageState extends State<HomePage> {
           await _saveCodesWithSingleSync(updatedCodes);
         } catch (e) {
           _logger.severe('Failed to trash code(s): ${e.toString()}');
-          if (mounted) {
+          if (mounted && _isCurrentAccount) {
             showGenericErrorDialog(context: context, error: e).ignore();
           }
         } finally {
-          _codeDisplayStore.clearSelection();
+          _clearSelection();
         }
       },
     );
@@ -498,8 +522,8 @@ class _HomePageState extends State<HomePage> {
     await PlatformUtil.refocusWindows();
     if (!isAuthSuccessful) return;
 
-    _codeDisplayStore.clearSelection();
-    if (!mounted) return;
+    _clearSelection();
+    if (!mounted || !_isCurrentAccount) return;
     final Code? updatedCode = await Navigator.of(context).push(
       MaterialPageRoute(
         builder: (BuildContext context) {
@@ -508,7 +532,7 @@ class _HomePageState extends State<HomePage> {
       ),
     );
 
-    if (updatedCode != null) {
+    if (mounted && _isCurrentAccount && updatedCode != null) {
       await CodeStore.instance.addCode(updatedCode);
     }
   }
@@ -525,8 +549,8 @@ class _HomePageState extends State<HomePage> {
     await PlatformUtil.refocusWindows();
     if (!isAuthSuccessful) return;
 
-    _codeDisplayStore.clearSelection();
-    if (!mounted) return;
+    _clearSelection();
+    if (!mounted || !_isCurrentAccount) return;
     showShareDialog(context, code);
   }
 
@@ -536,7 +560,7 @@ class _HomePageState extends State<HomePage> {
     await PlatformUtil.refocusWindows();
     if (!isAuthSuccessful) return;
 
-    _codeDisplayStore.clearSelection();
+    _clearSelection();
     await _showQrSheet(code);
   }
 
@@ -547,7 +571,7 @@ class _HomePageState extends State<HomePage> {
         .replaceAll('algorithm=sha256', 'algorithm=SHA256')
         .replaceAll('algorithm=sha512', 'algorithm=SHA512');
 
-    if (!mounted) return;
+    if (!mounted || !_isCurrentAccount) return;
     await showBottomSheetComponent<void>(
       context: context,
       useRootNavigator: true,
@@ -988,7 +1012,9 @@ class _HomePageState extends State<HomePage> {
   }
 
   bool _handleKeyEvent(KeyEvent event) {
-    if (!mounted || !FocusScope.of(context).hasFocus) return false;
+    if (!mounted || !_isCurrentAccount || !FocusScope.of(context).hasFocus) {
+      return false;
+    }
 
     if (event is KeyDownEvent) {
       _pressedKeys.add(event.logicalKey);
@@ -1102,9 +1128,11 @@ class _HomePageState extends State<HomePage> {
   }
 
   void _loadCodes() {
+    if (!mounted || !_isCurrentAccount) return;
     CodeStore.instance
         .getAllCodes()
         .then((codes) {
+          if (!mounted || !_isCurrentAccount) return;
           _allCodes = codes;
           CodeDisplayStore.instance.reconcileSelections(codes);
           hasTrashedCodes = false;
@@ -1131,8 +1159,9 @@ class _HomePageState extends State<HomePage> {
           CodeDisplayStore.instance.getAllTags(allCodes: _allCodes).then((
             value,
           ) {
+            if (!mounted || !_isCurrentAccount) return;
             tags = value;
-            if (mounted) {
+            if (mounted && _isCurrentAccount) {
               if (!tags.contains(selectedTag)) {
                 selectedTag = "";
               }
@@ -1147,6 +1176,7 @@ class _HomePageState extends State<HomePage> {
   }
 
   void _applyFilteringAndRefresh() {
+    if (!mounted || !_isCurrentAccount) return;
     PreferenceService.instance.lastSelectedTag = selectedTag;
     if (_searchText.isNotEmpty && _showSearchBox && _allCodes != null) {
       final String val = _searchText.toLowerCase();
@@ -1197,20 +1227,22 @@ class _HomePageState extends State<HomePage> {
 
     sortAuthCodes(_filteredCodes, _codeSortKey);
 
-    if (mounted) {
+    if (mounted && _isCurrentAccount) {
       setState(() {});
     }
   }
 
   @override
   void dispose() {
+    AccountService.instance.removeListener(_onAccountStateChanged);
+    _offlineImportTimer?.cancel();
     _streamSubscription?.cancel();
     _deepLinkSubscription?.cancel();
     _triggerLogoutEvent?.cancel();
     _iconsChangedEvent?.cancel();
     _multiSelectActionSubscription?.cancel();
-    _textController.dispose();
     _textController.removeListener(_applyFilteringAndRefresh);
+    _textController.dispose();
     ServicesBinding.instance.keyboard.removeHandler(_handleKeyEvent);
     searchBoxFocusNode.dispose();
     _firstItemFocusNode.dispose();
@@ -1235,12 +1267,12 @@ class _HomePageState extends State<HomePage> {
     _isImportingFromGallery = true;
 
     try {
-      if (!mounted) return;
+      if (!mounted || !_isCurrentAccount) return;
       final GalleryImportResult? importResult = await pickCodeFromImage(
         context,
         logger: _logger,
       );
-      if (importResult == null || !mounted) {
+      if (importResult == null || !mounted || !_isCurrentAccount) {
         return;
       }
       final firstMigration = importResult.googleAuthMigration;
@@ -1250,12 +1282,12 @@ class _HomePageState extends State<HomePage> {
           firstMigration,
           logger: _logger,
         );
-        if (!mounted || googleAuthCodes == null) return;
+        if (!mounted || !_isCurrentAccount || googleAuthCodes == null) return;
         final shouldImport = await confirmGoogleAuthImport(
           context,
           googleAuthCodes.length,
         );
-        if (!shouldImport) return;
+        if (!shouldImport || !mounted || !_isCurrentAccount) return;
         await _completeGoogleAuthImport(googleAuthCodes);
         return;
       }
@@ -1264,6 +1296,7 @@ class _HomePageState extends State<HomePage> {
         return;
       }
       await CodeStore.instance.addCode(newCode, shouldSync: false);
+      if (!mounted || !_isCurrentAccount) return;
       if (_shouldFocusAddedCode) {
         _focusNewCode(newCode);
       }
@@ -1274,11 +1307,13 @@ class _HomePageState extends State<HomePage> {
   }
 
   Future<void> _completeGoogleAuthImport(List<Code> codes) async {
+    if (!mounted || !_isCurrentAccount) return;
     final importedCodeCount = await importGoogleAuthCodes(codes);
+    if (!mounted || !_isCurrentAccount) return;
     if (importedCodeCount > 0) {
       LocalBackupService.instance.triggerDailyBackupIfNeeded().ignore();
     }
-    if (!mounted) return;
+    if (!mounted || !_isCurrentAccount) return;
     await importSuccessDialog(context, importedCodeCount);
   }
 
@@ -1290,7 +1325,7 @@ class _HomePageState extends State<HomePage> {
         },
       ),
     );
-    if (result != null) {
+    if (mounted && _isCurrentAccount && result != null) {
       final googleAuthCodes = result.googleAuthCodes;
       if (googleAuthCodes != null) {
         await _completeGoogleAuthImport(googleAuthCodes);
@@ -1304,6 +1339,7 @@ class _HomePageState extends State<HomePage> {
         code,
         shouldSync: result.fromGallery ? false : true,
       );
+      if (!mounted || !_isCurrentAccount) return;
       if (_shouldFocusAddedCode) {
         _focusNewCode(code);
       }
@@ -1319,8 +1355,9 @@ class _HomePageState extends State<HomePage> {
         },
       ),
     );
-    if (code != null) {
+    if (mounted && _isCurrentAccount && code != null) {
       await CodeStore.instance.addCode(code);
+      if (!mounted || !_isCurrentAccount) return;
       if (_shouldFocusAddedCode) {
         _focusNewCode(code);
       }
@@ -1332,11 +1369,11 @@ class _HomePageState extends State<HomePage> {
     final bool shouldShowLockScreen = await LockScreenSettings.instance
         .shouldShowLockScreen();
     if (shouldShowLockScreen) {
-      if (!mounted) return;
+      if (!mounted || !_isCurrentAccount) return;
       // Manual lock: do not auto-prompt Touch ID; wait for user tap
       await AppLock.of(context)!.showManualLockScreen();
     } else {
-      if (!mounted) return;
+      if (!mounted || !_isCurrentAccount) return;
       await showDialogWidget(
         context: context,
         title: context.strings.appLockNotEnabled,
@@ -1419,7 +1456,7 @@ class _HomePageState extends State<HomePage> {
           ),
         )
         .then((value) {
-          setState(() {});
+          if (mounted && _isCurrentAccount) setState(() {});
         });
   }
 
@@ -1440,7 +1477,7 @@ class _HomePageState extends State<HomePage> {
           canPop: false,
           onPopInvokedWithResult: (_, result) async {
             if (isSelecting) {
-              _codeDisplayStore.clearSelection();
+              _clearSelection();
               return;
             }
 
@@ -1568,6 +1605,42 @@ class _HomePageState extends State<HomePage> {
             )
           : nonDesktopTitle,
       centerTitle: true,
+      bottom:
+          Configuration.instance.hasConfiguredAccount() &&
+              AccountStore.instance.accounts.length > 1
+          ? PreferredSize(
+              preferredSize: const Size.fromHeight(40),
+              child: SizedBox(
+                height: 40,
+                child: Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 320),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 16),
+                      child: ValueListenableBuilder<String?>(
+                        valueListenable:
+                            UserService.instance.emailValueNotifier,
+                        builder: (context, email, _) => ActiveAccountButton(
+                          key: const ValueKey('auth_home_switch_account'),
+                          email: email ?? '',
+                          endpoint: Configuration.instance.getHttpEndpoint(),
+                          onPressed: () {
+                            if (!mounted || !_isCurrentAccount) return;
+                            unawaited(
+                              pushAuthSettingsPage(
+                                context,
+                                const AccountSwitcherPage(),
+                              ),
+                            );
+                          },
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            )
+          : null,
       actions: <Widget>[
         if (isDesktop)
           IconButton(
@@ -1592,10 +1665,11 @@ class _HomePageState extends State<HomePage> {
               if (newOrder == CodeSortKey.manual) {
                 await navigateToReorderPage(_allCodes!);
               }
+              if (!mounted || !_isCurrentAccount) return;
               setState(() {
                 _codeSortKey = newOrder;
               });
-              if (mounted) {
+              if (mounted && _isCurrentAccount) {
                 _applyFilteringAndRefresh();
               }
             },
@@ -1784,7 +1858,7 @@ class _HomePageState extends State<HomePage> {
                 label: l10n.all,
                 selected: selectedTag == "" && !_isTrashOpen,
                 onTap: () {
-                  _codeDisplayStore.clearSelection();
+                  _clearSelection();
                   selectedTag = "";
                   _isTrashOpen = false;
                   setState(() {});
@@ -1798,7 +1872,7 @@ class _HomePageState extends State<HomePage> {
               label: tag,
               selected: selectedTag == tag,
               onTap: () {
-                _codeDisplayStore.clearSelection();
+                _clearSelection();
                 _isTrashOpen = false;
                 selectedTag = selectedTag == tag ? "" : tag;
                 setState(() {});
@@ -1815,7 +1889,7 @@ class _HomePageState extends State<HomePage> {
                 leading: const Icon(Icons.delete),
                 selected: _isTrashOpen,
                 onTap: () {
-                  _codeDisplayStore.clearSelection();
+                  _clearSelection();
                   selectedTag = "";
                   _isTrashOpen = !_isTrashOpen;
                   setState(() {});
@@ -1929,7 +2003,7 @@ class _HomePageState extends State<HomePage> {
                               .selectedCodeIds
                               .value
                               .isNotEmpty) {
-                            _codeDisplayStore.clearSelection();
+                            _clearSelection();
                           }
                         },
                         child: gridView,
@@ -1993,10 +2067,10 @@ class _HomePageState extends State<HomePage> {
   Future<bool> _initDeepLinks() async {
     bool hadInitialLink = false;
     try {
-      if (!mounted) return false;
+      if (!mounted || !_isCurrentAccount) return false;
       final initialLink = await _appLinks.getInitialLinkString();
       if (initialLink != null) {
-        if (!mounted) return false;
+        if (!mounted || !_isCurrentAccount) return false;
         _handleDeeplink(context, initialLink);
         hadInitialLink = true;
       } else {
@@ -2006,10 +2080,10 @@ class _HomePageState extends State<HomePage> {
       _logger.severe("PlatformException thrown while getting initial link");
     }
 
-    if (!kIsWeb && !Platform.isLinux) {
+    if (mounted && _isCurrentAccount && !kIsWeb && !Platform.isLinux) {
       _deepLinkSubscription = _appLinks.stringLinkStream.listen(
         (link) {
-          if (!mounted) return;
+          if (!mounted || !_isCurrentAccount) return;
           _handleDeeplink(context, link);
         },
         onError: (err) {
@@ -2022,6 +2096,7 @@ class _HomePageState extends State<HomePage> {
 
   int lastScanTime = DateTime.now().millisecondsSinceEpoch - 1000;
   void _handleDeeplink(BuildContext context, String? link) {
+    if (!mounted || !_isCurrentAccount) return;
     bool isAccountConfigured = Configuration.instance.hasConfiguredAccount();
     bool isOfflineModeEnabled =
         Configuration.instance.hasOptedForOfflineMode() &&
@@ -2031,9 +2106,11 @@ class _HomePageState extends State<HomePage> {
     }
     final lowerLink = link.toLowerCase();
     final debugCodeLink = parseDebugCodeDeepLink(link);
-    if (mounted && debugCodeLink != null) {
+    if (mounted && _isCurrentAccount && debugCodeLink != null) {
       _handleDebugCodeLink(debugCodeLink);
-    } else if (mounted && lowerLink.startsWith("enteauth://search")) {
+    } else if (mounted &&
+        _isCurrentAccount &&
+        lowerLink.startsWith("enteauth://search")) {
       try {
         final uri = Uri.parse(link);
         final searchQuery = uri.queryParameters['query'];
@@ -2046,7 +2123,9 @@ class _HomePageState extends State<HomePage> {
       } catch (e) {
         _logger.warning("Malformed enteauth deep link: $link", e);
       }
-    } else if (mounted && lowerLink.startsWith("otpauth://")) {
+    } else if (mounted &&
+        _isCurrentAccount &&
+        lowerLink.startsWith("otpauth://")) {
       if (DateTime.now().millisecondsSinceEpoch - lastScanTime < 1000) {
         _logger.info("Ignoring potential event for same deeplink");
         return;
@@ -2368,9 +2447,9 @@ class _HomePageState extends State<HomePage> {
     if (note.isEmpty) {
       return;
     }
-    _codeDisplayStore.clearSelection();
+    _clearSelection();
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) {
+      if (!mounted || !_isCurrentAccount) {
         return;
       }
       showNotesDialog(context, note);

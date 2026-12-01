@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:ente_auth/models/code.dart';
+import 'package:ente_auth/services/account_operation_gate.dart';
 import 'package:ente_auth/services/authenticator_service.dart';
 import 'package:ente_auth/store/code_store.dart';
 import 'package:ente_auth/ui/scanner_gauth_page.dart';
@@ -21,6 +22,7 @@ export 'package:ente_auth/ui/settings/data/import/google_auth_qr_parser.dart';
 final _logger = Logger('GoogleAuthImport');
 
 Future<bool> showGoogleAuthInstruction(BuildContext context) async {
+  final generation = AccountOperationGate.instance.generation;
   final l10n = context.strings;
   final isMobile = PlatformDetector.isMobile();
   final result = await showImportInstructionSheet(
@@ -47,7 +49,10 @@ Future<bool> showGoogleAuthInstruction(BuildContext context) async {
   if (result == null) {
     return false;
   }
-  if (!context.mounted) return false;
+  if (!context.mounted ||
+      generation != AccountOperationGate.instance.generation) {
+    return false;
+  }
   switch (result) {
     case ImportInstructionResult.primary:
       final List<Code>? codes = await Navigator.of(context).push(
@@ -151,11 +156,16 @@ Future<bool> _completeGoogleAuthImport(
   BuildContext context,
   List<Code> codes,
 ) async {
+  final generation = AccountOperationGate.instance.generation;
   int? importedCount;
   final shouldImport = await confirmGoogleAuthImport(
     context,
     codes.length,
     onImport: () async {
+      if (!context.mounted ||
+          generation != AccountOperationGate.instance.generation) {
+        return;
+      }
       try {
         importedCount = await importGoogleAuthCodes(codes);
       } catch (error, stackTrace) {
@@ -200,16 +210,20 @@ Future<bool> confirmGoogleAuthImport(
   return result == ImportInstructionResult.primary;
 }
 
-Future<int> importGoogleAuthCodes(List<Code> codes) async {
-  int importedCount = 0;
-  for (final code in codes) {
-    final result = await CodeStore.instance.addCode(code, shouldSync: false);
-    if (result != AddResult.duplicate) {
-      importedCount++;
-    }
-  }
-  if (importedCount > 0) {
-    unawaited(AuthenticatorService.instance.onlineSync());
-  }
-  return importedCount;
-}
+Future<int> importGoogleAuthCodes(List<Code> codes) =>
+    AccountOperationGate.instance.run(() async {
+      int importedCount = 0;
+      for (final code in codes) {
+        final result = await CodeStore.instance.addCode(
+          code,
+          shouldSync: false,
+        );
+        if (result != AddResult.duplicate) {
+          importedCount++;
+        }
+      }
+      if (importedCount > 0) {
+        unawaited(AuthenticatorService.instance.onlineSync());
+      }
+      return importedCount;
+    });

@@ -33,8 +33,13 @@ class _LoginPasswordVerificationPageState
   String? email;
   bool _passwordVisible = false;
   bool _passwordInFocus = false;
+  late final int _accountGeneration;
+
+  bool get _isCurrentAccount =>
+      _accountGeneration == widget.config.accountSessionGeneration;
 
   Future<void> onPressed() async {
+    if (!mounted || !_isCurrentAccount) return;
     FocusScope.of(context).unfocus();
     await verifyPassword(context, _passwordController.text);
   }
@@ -42,6 +47,7 @@ class _LoginPasswordVerificationPageState
   @override
   void initState() {
     super.initState();
+    _accountGeneration = widget.config.accountSessionGeneration;
     email = widget.config.getEmail();
     _passwordFocusNode.addListener(() {
       setState(() {
@@ -94,22 +100,27 @@ class _LoginPasswordVerificationPageState
   }
 
   Future<void> verifyPassword(BuildContext context, String password) async {
+    if (!context.mounted || !_isCurrentAccount) return;
     final dialog = createProgressDialog(
       context,
       context.strings.pleaseWait,
       isDismissible: true,
     );
     await dialog.show();
+    if (!context.mounted || !_isCurrentAccount) {
+      await dialog.hide();
+      return;
+    }
     try {
       await UserService.instance.verifyEmailViaPassword(
-        context.mounted ? context : null,
+        context,
         widget.srpAttributes,
         password,
         dialog,
       );
     } on AccountsError catch (e, s) {
       await dialog.hide();
-      if (!context.mounted) {
+      if (!context.mounted || !_isCurrentAccount) {
         return;
       }
 
@@ -129,9 +140,9 @@ class _LoginPasswordVerificationPageState
             ),
           ],
         );
-        if (result == true) {
+        if (result == true && context.mounted && _isCurrentAccount) {
           await UserService.instance.sendOtt(
-            context.mounted ? context : null,
+            context,
             email!,
             isResetPasswordScreen: true,
           );
@@ -173,7 +184,7 @@ class _LoginPasswordVerificationPageState
       await dialog.hide();
 
       _logger.severe('unexpected error while verifying password', e, s);
-      if (context.mounted) {
+      if (context.mounted && _isCurrentAccount) {
         await _showContactSupportDialog(
           context,
           title: context.strings.oops,
@@ -203,7 +214,7 @@ class _LoginPasswordVerificationPageState
         ),
       ],
     );
-    if (result == true && context.mounted) {
+    if (result == true && context.mounted && _isCurrentAccount) {
       await sendLogs(context, "support@ente.com", postShare: () {});
     }
   }
@@ -337,14 +348,19 @@ class _LoginPasswordVerificationPageState
                           GestureDetector(
                             behavior: HitTestBehavior.opaque,
                             onTap: () async {
+                              if (!mounted || !_isCurrentAccount) return;
                               final dialog = createProgressDialog(
                                 context,
                                 context.strings.pleaseWait,
                               );
                               await dialog.show();
+                              if (!mounted || !_isCurrentAccount) {
+                                await dialog.hide();
+                                return;
+                              }
                               await widget.config.logout();
                               await dialog.hide();
-                              if (mounted) {
+                              if (mounted && _isCurrentAccount) {
                                 Navigator.of(
                                   context,
                                 ).popUntil((route) => route.isFirst);

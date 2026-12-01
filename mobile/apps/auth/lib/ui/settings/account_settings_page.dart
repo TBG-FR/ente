@@ -106,9 +106,15 @@ class AccountSettingsPage extends StatelessWidget {
           context.strings.authToInitiateAccountDeletion,
         );
     if (!authenticated || !context.mounted) return;
-    final deleted = await Navigator.of(
-      context,
-    ).push<bool>(MaterialPageRoute(builder: (_) => const DeleteAccountPage()));
+    final generation = Configuration.instance.accountSessionGeneration;
+    final deleted = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(
+        builder: (_) => DeleteAccountPage(
+          isCurrentAccount: () =>
+              generation == Configuration.instance.accountSessionGeneration,
+        ),
+      ),
+    );
     if (deleted == true && context.mounted) {
       unawaited(
         Navigator.of(context).pushNamedAndRemoveUntil('/', (_) => false),

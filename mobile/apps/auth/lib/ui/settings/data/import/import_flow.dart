@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:ente_auth/models/code.dart';
+import 'package:ente_auth/services/account_operation_gate.dart';
 import 'package:ente_auth/services/authenticator_service.dart';
 import 'package:ente_auth/store/code_store.dart';
 import 'package:ente_auth/ui/settings/data/import/import_instruction_sheet.dart';
@@ -13,6 +14,8 @@ import 'package:ente_ui/components/progress_dialog.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:logging/logging.dart';
+
+final _importAccountGeneration = Object();
 
 typedef ImportFileProcessor =
     Future<int?> Function(String path, ProgressDialog progressDialog);
@@ -50,6 +53,7 @@ Future<void> showFileImportInstruction({
   String? body,
   Widget? content,
 }) async {
+  final generation = AccountOperationGate.instance.generation;
   final result = await showImportInstructionSheet(
     context: context,
     title: title,
@@ -64,7 +68,11 @@ Future<void> showFileImportInstruction({
       ),
     ],
   );
-  if (result != ImportInstructionResult.primary || !context.mounted) return;
+  if (result != ImportInstructionResult.primary ||
+      !context.mounted ||
+      generation != AccountOperationGate.instance.generation) {
+    return;
+  }
   await onImport();
 }
 
@@ -79,13 +87,17 @@ Future<void> pickAndProcessImportFile({
   bool showProgressBeforeProcessing = true,
   String Function(BuildContext context, Object error)? errorMessage,
 }) async {
+  final gate = AccountOperationGate.instance;
+  final generation = gate.generation;
   final result = await FilePicker.pickFiles(
     dialogTitle: dialogTitle,
     allowMultiple: false,
     type: type,
     allowedExtensions: allowedExtensions,
   );
-  if (result == null || !context.mounted) return;
+  if (result == null || !context.mounted || generation != gate.generation) {
+    return;
+  }
 
   final progressDialog = createProgressDialog(
     context,
@@ -96,7 +108,10 @@ Future<void> pickAndProcessImportFile({
       await progressDialog.show();
     }
     if (!context.mounted) return;
-    final count = await process(result.files.single.path!, progressDialog);
+    final count = await runZoned(
+      () => process(result.files.single.path!, progressDialog),
+      zoneValues: {_importAccountGeneration: generation},
+    );
     await progressDialog.hide();
     if (count != null && context.mounted) {
       await importSuccessDialog(context, count);
@@ -156,10 +171,17 @@ Future<String?> promptForImportPassword(
 }
 
 Future<int> saveImportedCodes(Iterable<Code> codes) async {
-  final importedCodes = codes.toList(growable: false);
-  for (final code in importedCodes) {
-    await CodeStore.instance.addCode(code, shouldSync: false);
+  final gate = AccountOperationGate.instance;
+  final generation = Zone.current[_importAccountGeneration] as int?;
+  if (generation != null && generation != gate.generation) {
+    throw StateError('The account changed during the import.');
   }
-  unawaited(AuthenticatorService.instance.onlineSync());
-  return importedCodes.length;
+  return gate.run(() async {
+    final importedCodes = codes.toList(growable: false);
+    for (final code in importedCodes) {
+      await CodeStore.instance.addCode(code, shouldSync: false);
+    }
+    unawaited(AuthenticatorService.instance.onlineSync());
+    return importedCodes.length;
+  });
 }

@@ -11,7 +11,10 @@ import 'package:flutter/material.dart';
 import 'package:logging/logging.dart';
 
 class DeleteAccountPage extends StatefulWidget {
-  const DeleteAccountPage({super.key});
+  const DeleteAccountPage({super.key, this.isCurrentAccount});
+
+  /// Multi-account hosts invalidate an in-flight action when its account changes.
+  final bool Function()? isCurrentAccount;
 
   @override
   State<DeleteAccountPage> createState() => _DeleteAccountPageState();
@@ -145,11 +148,13 @@ class _DeleteAccountPageState extends State<DeleteAccountPage> {
     try {
       setState(() => _isDeleting = true);
       final encryptedChallenge = await _host.getDeleteChallenge();
+      if (widget.isCurrentAccount?.call() == false) return;
       await _host.deleteAccount(
         encryptedChallenge: encryptedChallenge,
         reason: reason.apiValue,
         feedback: _optionalFeedback,
       );
+      if (widget.isCurrentAccount?.call() == false) return;
       await _host.logoutLocally();
       if (!mounted) {
         return;
