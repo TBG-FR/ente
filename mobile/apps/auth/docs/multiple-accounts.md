@@ -126,9 +126,21 @@ Coverage added for:
   cancel across route replacement, hidden previous codes and error recovery.
 - Stale account-deletion challenges and responses.
 
-The unmodified base commit passes **108 Auth tests** locally with the real Rust
-bridge. See the pull request and CI runs for the final feature test counts and
-native build results.
+Local verification with the repository-pinned Flutter SDK and the real Rust
+bridge:
+
+| Suite | Result |
+| --- | --- |
+| Unmodified base commit, Auth | 108 / 108 passed |
+| Feature branch, Auth | 145 / 145 passed |
+| Shared account settings | 5 / 5 passed |
+| Scoped Dart analysis with `--fatal-infos` | No issues found |
+
+The feature adds 37 Auth tests and two shared account-settings tests. No existing
+test is skipped or removed. The dedicated `Auth multiple accounts` workflow also
+defines Android debug APK and unsigned iOS simulator builds. See the pull request
+and actual CI runs for native build results; those builds and the physical-device
+checks below were not performed locally.
 
 ## Interface previews
 
