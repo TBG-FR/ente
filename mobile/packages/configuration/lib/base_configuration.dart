@@ -55,12 +55,49 @@ abstract class BaseConfiguration {
 
   List<String> get secureStorageKeys;
 
+  /// Apps supporting multiple accounts can opt into isolated storage. Existing
+  /// single-account apps retain the original keys and lifecycle.
+  String accountStorageKey(String key) => key;
+
+  int get accountSessionGeneration => 0;
+
+  Future<T> withAccountOperation<T>(Future<T> Function() operation) =>
+      operation();
+
+  static const accountPreferenceKeys = [
+    emailKey,
+    keyAttributesKey,
+    tokenKey,
+    hasSecureTokenKey,
+    encryptedTokenKey,
+    userIDKey,
+    endPointKey,
+  ];
+
+  Future<void> clearPreferencesForLogout() async {
+    final savedEndpoint = _preferences.getString(
+      accountStorageKey(endPointKey),
+    );
+    await _preferences.clear();
+    if (savedEndpoint != null) {
+      await _preferences.setString(
+        accountStorageKey(endPointKey),
+        savedEndpoint,
+      );
+    }
+  }
+
   String recoveryKeyToMnemonic(String recoveryKeyHex);
 
   List<String> get lockScreenSecureStorageKeys => const [];
 
   Future<void> init(List<EnteBaseDatabase> dbs) async {
     _databases = dbs;
+    _cachedToken = null;
+    _key = null;
+    _secretKey = null;
+    _volatilePassword = null;
+    _isTokenUnavailable = false;
     _tempDocumentsDirPath =
         "${p.join((await getApplicationCacheDirectory()).path, "temp")}${p.separator}";
     _preferences = await SharedPreferences.getInstance();
@@ -80,11 +117,7 @@ abstract class BaseConfiguration {
     await _clearTempFolderOnLogout();
     _cachedToken = null;
     _isTokenUnavailable = false;
-    final savedEndpoint = _preferences.getString(endPointKey);
-    await _preferences.clear();
-    if (savedEndpoint != null) {
-      await _preferences.setString(endPointKey, savedEndpoint);
-    }
+    await clearPreferencesForLogout();
     await resetSecureStorage();
     for (final key in lockScreenSecureStorageKeys) {
       await _secureStorage.delete(key: key);
@@ -94,6 +127,7 @@ abstract class BaseConfiguration {
     }
     _key = null;
     _secretKey = null;
+    _volatilePassword = null;
     Bus.instance.fire(SignedOutEvent());
   }
 
@@ -116,12 +150,13 @@ abstract class BaseConfiguration {
       'secureStorageKeys must not be empty. Apps must explicitly define which keys to clear.',
     );
     for (final key in secureStorageKeys.toSet()) {
-      await _secureStorage.delete(key: key);
+      await _secureStorage.delete(key: accountStorageKey(key));
     }
   }
 
   String getHttpEndpoint() {
-    final savedEndpoint = _preferences.getString(endPointKey) ?? endpoint;
+    final savedEndpoint =
+        _preferences.getString(accountStorageKey(endPointKey)) ?? endpoint;
     if (savedEndpoint == kLegacyProductionEndpoint) {
       return kDefaultProductionEndpoint;
     }
@@ -133,7 +168,7 @@ abstract class BaseConfiguration {
   }
 
   Future<void> setHttpEndpoint(String endpoint) async {
-    await _preferences.setString(endPointKey, endpoint);
+    await _preferences.setString(accountStorageKey(endPointKey), endpoint);
     Bus.instance.fire(EndpointUpdatedEvent());
   }
 
@@ -147,50 +182,58 @@ abstract class BaseConfiguration {
 
   Future<void> setToken(String token) async {
     await _storeTokenSecurely(token);
-    await _preferences.remove(tokenKey);
+    await _preferences.remove(accountStorageKey(tokenKey));
     _cachedToken = token;
     _isTokenUnavailable = false;
     Bus.instance.fire(SignedInEvent());
   }
 
   Future<void> _storeTokenSecurely(String token) async {
-    await _secureStorage.write(key: tokenKey, value: token);
-    if (await _secureStorage.read(key: tokenKey) != token) {
+    await _secureStorage.write(key: accountStorageKey(tokenKey), value: token);
+    if (await _secureStorage.read(key: accountStorageKey(tokenKey)) != token) {
       throw StateError("Token was not saved to secure storage");
     }
-    await _preferences.setBool(hasSecureTokenKey, true);
+    await _preferences.setBool(accountStorageKey(hasSecureTokenKey), true);
   }
 
   Future<void> setEncryptedToken(String encryptedToken) async {
-    await _preferences.setString(encryptedTokenKey, encryptedToken);
+    await _preferences.setString(
+      accountStorageKey(encryptedTokenKey),
+      encryptedToken,
+    );
   }
 
   String? getEncryptedToken() {
-    return _preferences.getString(encryptedTokenKey);
+    return _preferences.getString(accountStorageKey(encryptedTokenKey));
   }
 
   String? getEmail() {
-    return _preferences.getString(emailKey);
+    return _preferences.getString(accountStorageKey(emailKey));
   }
 
   Future<void> setEmail(String email) async {
-    await _preferences.setString(emailKey, email);
+    await _preferences.setString(accountStorageKey(emailKey), email);
   }
 
   int? getUserID() {
-    return _preferences.getInt(userIDKey);
+    return _preferences.getInt(accountStorageKey(userIDKey));
   }
 
   Future<void> setUserID(int userID) async {
-    await _preferences.setInt(userIDKey, userID);
+    await _preferences.setInt(accountStorageKey(userIDKey), userID);
   }
 
   Future<void> setKeyAttributes(KeyAttributes attributes) async {
-    await _preferences.setString(keyAttributesKey, attributes.toJson());
+    await _preferences.setString(
+      accountStorageKey(keyAttributesKey),
+      attributes.toJson(),
+    );
   }
 
   KeyAttributes? getKeyAttributes() {
-    final jsonValue = _preferences.getString(keyAttributesKey);
+    final jsonValue = _preferences.getString(
+      accountStorageKey(keyAttributesKey),
+    );
     if (jsonValue == null) {
       return null;
     } else {
@@ -200,12 +243,15 @@ abstract class BaseConfiguration {
 
   Future<void> setKey(String key) async {
     _key = key;
-    await _secureStorage.write(key: keyKey, value: key);
+    await _secureStorage.write(key: accountStorageKey(keyKey), value: key);
   }
 
   Future<void> setSecretKey(String? secretKey) async {
     _secretKey = secretKey;
-    await _secureStorage.write(key: secretKeyKey, value: secretKey);
+    await _secureStorage.write(
+      key: accountStorageKey(secretKeyKey),
+      value: secretKey,
+    );
   }
 
   Uint8List? getKey() {
@@ -253,23 +299,28 @@ abstract class BaseConfiguration {
   Future<void> _setupKeys() async {
     _isTokenUnavailable = false;
     try {
-      _cachedToken = _preferences.getString(tokenKey);
+      _cachedToken = _preferences.getString(accountStorageKey(tokenKey));
       if (_cachedToken != null) {
         try {
-          final storedToken = _preferences.containsKey(hasSecureTokenKey)
-              ? await _secureStorage.read(key: tokenKey)
+          final storedToken =
+              _preferences.containsKey(accountStorageKey(hasSecureTokenKey))
+              ? await _secureStorage.read(key: accountStorageKey(tokenKey))
               : null;
           if (storedToken == _cachedToken) {
-            await _preferences.remove(tokenKey);
+            await _preferences.remove(accountStorageKey(tokenKey));
           } else {
             await _storeTokenSecurely(_cachedToken!);
           }
         } catch (e, s) {
           _logger.warning("Failed to move token to secure storage", e, s);
         }
-      } else if (_preferences.containsKey(hasSecureTokenKey)) {
+      } else if (_preferences.containsKey(
+        accountStorageKey(hasSecureTokenKey),
+      )) {
         try {
-          _cachedToken = await _secureStorage.read(key: tokenKey);
+          _cachedToken = await _secureStorage.read(
+            key: accountStorageKey(tokenKey),
+          );
         } on PlatformException {
           _isTokenUnavailable = true;
           rethrow;
@@ -283,12 +334,14 @@ abstract class BaseConfiguration {
         await resetSecureStorage();
         return;
       }
-      _key = await _secureStorage.read(key: keyKey);
+      _key = await _secureStorage.read(key: accountStorageKey(keyKey));
       if (_key == null) {
         _logger.warning("No key found in secure storage");
         await logout(autoLogout: true);
       }
-      _secretKey = await _secureStorage.read(key: secretKeyKey);
+      _secretKey = await _secureStorage.read(
+        key: accountStorageKey(secretKeyKey),
+      );
     } catch (e, s) {
       _logger.severe("Configuration init failed", e, s);
       // BadPaddingException can mean Android secure storage is inaccessible.

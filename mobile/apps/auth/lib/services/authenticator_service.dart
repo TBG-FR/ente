@@ -6,6 +6,7 @@ import 'package:ente_auth/events/codes_updated_event.dart';
 import 'package:ente_auth/events/trigger_logout_event.dart';
 import 'package:ente_auth/models/authenticator/entity_result.dart';
 import 'package:ente_auth/models/authenticator/local_auth_entity.dart';
+import 'package:ente_auth/services/account_operation_gate.dart';
 import 'package:ente_auth/services/authenticated_session.dart';
 import 'package:ente_auth/services/preference_service.dart';
 import 'package:ente_auth/src/rust/api/sync_api.dart' as rust;
@@ -29,8 +30,9 @@ class AuthenticatorService {
   final _logger = Logger((AuthenticatorService).toString());
   final _config = Configuration.instance;
   late SharedPreferences _prefs;
-  late AuthenticatorDB _db;
-  late OfflineAuthenticatorDB _offlineDb;
+  final _gate = AccountOperationGate.instance;
+  AuthenticatorDB get _db => AuthenticatorDB.instance;
+  OfflineAuthenticatorDB get _offlineDb => OfflineAuthenticatorDB.instance;
   final String _lastEntitySyncTime = "lastEntitySyncTime";
   Future<bool>? _onlineSyncInFlight;
   bool _onlineSyncRerunRequested = false;
@@ -49,8 +51,6 @@ class AuthenticatorService {
 
   Future<void> init() async {
     _prefs = await SharedPreferences.getInstance();
-    _db = AuthenticatorDB.instance;
-    _offlineDb = OfflineAuthenticatorDB.instance;
     if (Configuration.instance.hasConfiguredAccount()) {
       unawaited(onlineSync());
     }
@@ -62,7 +62,7 @@ class AuthenticatorService {
   Future<List<EntityResult>> getEntities(
     AccountMode mode, {
     bool requireCompleteRead = false,
-  }) async {
+  }) => _gate.run(() async {
     final List<LocalAuthEntity> result = mode.isOnline
         ? await _db.getAll()
         : await _offlineDb.getAll();
@@ -93,13 +93,13 @@ class AuthenticatorService {
       }
     }
     return entities;
-  }
+  });
 
   Future<int> addEntry(
     String plainText,
     bool shouldSync,
     AccountMode accountMode,
-  ) async {
+  ) => _gate.run(() async {
     var key = await getOrCreateAuthDataKey(accountMode);
     final encryptedKeyData = await CryptoUtil.encryptData(
       utf8.encode(plainText),
@@ -116,14 +116,14 @@ class AuthenticatorService {
       unawaited(onlineSync());
     }
     return insertedID;
-  }
+  });
 
   Future<void> updateEntry(
     int generatedID,
     String plainText,
     bool shouldSync,
     AccountMode accountMode,
-  ) async {
+  ) => _gate.run(() async {
     var key = await getOrCreateAuthDataKey(accountMode);
     final encryptedKeyData = await CryptoUtil.encryptData(
       utf8.encode(plainText),
@@ -143,38 +143,43 @@ class AuthenticatorService {
     if (shouldSync) {
       unawaited(onlineSync());
     }
-  }
+  });
 
-  Future<void> deleteEntry(int genID, AccountMode accountMode) async {
-    LocalAuthEntity? result = accountMode.isOnline
-        ? await _db.getEntryByID(genID)
-        : await _offlineDb.getEntryByID(genID);
-    if (result == null) {
-      _logger.info("No entry found for given id");
-      return;
-    }
-    if (result.id != null && accountMode.isOnline) {
-      await rust.deleteEntity(session: authenticatedSession(), id: result.id!);
-    } else {
-      debugPrint("Skipping delete since account mode is offline");
-    }
-    if (accountMode.isOnline) {
-      await _db.deleteByIDs(generatedIDs: [genID]);
-    } else {
-      await _offlineDb.deleteByIDs(generatedIDs: [genID]);
-    }
-  }
+  Future<void> deleteEntry(int genID, AccountMode accountMode) =>
+      _gate.run(() async {
+        LocalAuthEntity? result = accountMode.isOnline
+            ? await _db.getEntryByID(genID)
+            : await _offlineDb.getEntryByID(genID);
+        if (result == null) {
+          _logger.info("No entry found for given id");
+          return;
+        }
+        if (result.id != null && accountMode.isOnline) {
+          await rust.deleteEntity(
+            session: authenticatedSession(),
+            id: result.id!,
+          );
+        } else {
+          debugPrint("Skipping delete since account mode is offline");
+        }
+        if (accountMode.isOnline) {
+          await _db.deleteByIDs(generatedIDs: [genID]);
+        } else {
+          await _offlineDb.deleteByIDs(generatedIDs: [genID]);
+        }
+      });
 
   Future<bool> onlineSync() {
+    if (!_gate.canRun) return Future.value(false);
     final inFlightSync = _onlineSyncInFlight;
     if (inFlightSync != null) {
-      _onlineSyncRerunRequested = true;
+      if (!_gate.isTransitioning) _onlineSyncRerunRequested = true;
       return inFlightSync;
     }
 
     final completer = Completer<bool>();
     _onlineSyncInFlight = completer.future;
-    unawaited(_runCoalescedOnlineSync(completer));
+    unawaited(_gate.run(() => _runCoalescedOnlineSync(completer)));
     return completer.future;
   }
 
@@ -184,7 +189,7 @@ class AuthenticatorService {
       while (true) {
         _onlineSyncRerunRequested = false;
         lastResult = await _onlineSyncOnce();
-        if (!_onlineSyncRerunRequested) {
+        if (!_onlineSyncRerunRequested || _gate.isTransitioning) {
           break;
         }
         _logger.info("Sync rerun requested while syncing; running again");
@@ -202,7 +207,7 @@ class AuthenticatorService {
 
   Future<bool> _onlineSyncOnce() async {
     try {
-      if (getAccountMode().isOffline) {
+      if (!_config.hasConfiguredAccount() || getAccountMode().isOffline) {
         debugPrint("Skipping sync since account mode is offline");
         return false;
       }
@@ -214,12 +219,16 @@ class AuthenticatorService {
       Bus.instance.fire(CodesUpdatedEvent());
       return true;
     } on rust.AuthSyncError_Unauthorized {
+      // The departing account remains saved. Its response must neither clear
+      // its cached vault nor request logout after another account is selected.
+      if (_gate.isTransitioning) return false;
       if ((await _db.removeSyncedData()) > 0) {
         Bus.instance.fire(CodesUpdatedEvent());
       }
+      await _prefs.remove(_config.accountStorageKey(_lastEntitySyncTime));
       debugPrint("Firing logout event");
 
-      Bus.instance.fire(TriggerLogoutEvent());
+      if (!_gate.isTransitioning) Bus.instance.fire(TriggerLogoutEvent());
       return false;
     } catch (e) {
       _logger.severe("Failed to sync with remote", e);
@@ -229,7 +238,8 @@ class AuthenticatorService {
 
   Future<void> _remoteToLocalSync() async {
     final session = authenticatedSession();
-    int sinceTime = _prefs.getInt(_lastEntitySyncTime) ?? 0;
+    final cursorKey = _config.accountStorageKey(_lastEntitySyncTime);
+    int sinceTime = _prefs.getInt(cursorKey) ?? 0;
     _logger.info("Syncing remote entries since $sinceTime");
     while (true) {
       final page = await rust.getDiff(session: session, sinceTime: sinceTime);
@@ -243,7 +253,7 @@ class AuthenticatorService {
         await _db.deleteByIDs(ids: page.deletedIds);
       }
       sinceTime = page.nextCursor;
-      await _prefs.setInt(_lastEntitySyncTime, sinceTime);
+      await _prefs.setInt(cursorKey, sinceTime);
       if (!page.hasMore) return;
     }
   }
@@ -281,7 +291,9 @@ class AuthenticatorService {
     await _remoteToLocalSync();
   }
 
-  Future<Uint8List> getOrCreateAuthDataKey(AccountMode mode) async {
+  Future<Uint8List> getOrCreateAuthDataKey(
+    AccountMode mode,
+  ) => _gate.run(() async {
     if (mode.isOffline) {
       return _config.getOfflineSecretKey()!;
     }
@@ -316,5 +328,5 @@ class AuthenticatorService {
       _logger.severe("Failed to getOrCreateAuthDataKey", e, s);
       rethrow;
     }
-  }
+  });
 }

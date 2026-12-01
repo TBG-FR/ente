@@ -1,4 +1,5 @@
 import 'package:ente_auth/models/code.dart';
+import 'package:ente_auth/services/account_operation_gate.dart';
 import 'package:ente_auth/services/authenticator_service.dart';
 import 'package:ente_auth/services/preference_service.dart';
 import 'package:ente_auth/store/code_store.dart';
@@ -13,6 +14,7 @@ class CodeDisplayStore {
 
   CodeDisplayStore._privateConstructor();
 
+  final _gate = AccountOperationGate.instance;
   late CodeStore _codeStore;
 
   final ValueNotifier<bool> isSelectionModeActive = ValueNotifier(false);
@@ -82,7 +84,7 @@ class CodeDisplayStore {
   Future<List<String>> getAllTags({
     AccountMode? accountMode,
     List<Code>? allCodes,
-  }) async {
+  }) => _gate.run(() async {
     final codes =
         allCodes ??
         await _codeStore.getAllCodes(
@@ -96,16 +98,17 @@ class CodeDisplayStore {
       tags.addAll(code.display.tags);
     }
     return orderTags(tags, PreferenceService.instance.tagOrder());
-  }
+  });
 
-  Future<void> saveTagOrder(List<String> shown) async {
+  Future<void> saveTagOrder(List<String> shown) => _gate.run(() async {
     final preferences = PreferenceService.instance;
     await preferences.setTagOrder(mergeTagOrder(preferences.tagOrder(), shown));
-  }
+  });
 
   Future<void> showDeleteTagDialog(BuildContext context, String tag) async {
     FocusScope.of(context).requestFocus();
     final l10n = context.strings;
+    final generation = _gate.generation;
 
     await showChoiceActionSheet(
       context,
@@ -114,36 +117,40 @@ class CodeDisplayStore {
       firstButtonLabel: l10n.delete,
       isCritical: true,
       firstButtonOnTap: () async {
-        final order = PreferenceService.instance.tagOrder();
-        if (order.remove(tag)) {
-          await PreferenceService.instance.setTagOrder(order);
-        }
-        final relevantCodes = await _getCodesByTag(tag);
+        if (generation != _gate.generation || !context.mounted) return;
+        await _gate.run(() async {
+          final order = PreferenceService.instance.tagOrder();
+          if (order.remove(tag)) {
+            await PreferenceService.instance.setTagOrder(order);
+          }
+          final relevantCodes = await _getCodesByTag(tag);
 
-        final tasks = <Future<AddResult>>[];
+          final tasks = <Future<AddResult>>[];
 
-        for (final code in relevantCodes) {
-          final tags = code.display.tags;
-          tags.remove(tag);
-          tasks.add(
-            _codeStore.addCode(
-              code.copyWith(display: code.display.copyWith(tags: tags)),
-              shouldSync: false,
-            ),
-          );
-        }
+          for (final code in relevantCodes) {
+            final tags = code.display.tags;
+            tags.remove(tag);
+            tasks.add(
+              _codeStore.addCode(
+                code.copyWith(display: code.display.copyWith(tags: tags)),
+                shouldSync: false,
+              ),
+            );
+          }
 
-        final results = await Future.wait(tasks);
-        if (results.any((r) => r != AddResult.duplicate) &&
-            AuthenticatorService.instance.getAccountMode() ==
-                AccountMode.online) {
-          AuthenticatorService.instance.onlineSync().ignore();
-        }
+          final results = await Future.wait(tasks);
+          if (results.any((r) => r != AddResult.duplicate) &&
+              AuthenticatorService.instance.getAccountMode() ==
+                  AccountMode.online) {
+            AuthenticatorService.instance.onlineSync().ignore();
+          }
+        });
       },
     );
   }
 
   Future<void> showEditDialog(BuildContext context, String tag) async {
+    final generation = _gate.generation;
     await showTextInputDialog(
       context,
       title: context.strings.editTag,
@@ -152,6 +159,7 @@ class CodeDisplayStore {
       submitButtonLabel: context.strings.save,
       maxLength: 100,
       onSubmit: (value) async {
+        if (generation != _gate.generation || !context.mounted) return;
         final updatedTag = value.trim();
         if (updatedTag.isEmpty || updatedTag == tag) return;
         await editTag(tag, updatedTag);
@@ -168,39 +176,41 @@ class CodeDisplayStore {
         .toList();
   }
 
-  Future<void> editTag(String previousTag, String updatedTag) async {
-    final order = PreferenceService.instance.tagOrder();
-    final index = order.indexOf(previousTag);
-    if (index != -1) {
-      if (order.contains(updatedTag)) {
-        order.removeAt(index);
-      } else {
-        order[index] = updatedTag;
-      }
-      await PreferenceService.instance.setTagOrder(order);
-    }
-    final relevantCodes = await _getCodesByTag(previousTag);
+  Future<void> editTag(String previousTag, String updatedTag) =>
+      _gate.run(() async {
+        final order = PreferenceService.instance.tagOrder();
+        final index = order.indexOf(previousTag);
+        if (index != -1) {
+          if (order.contains(updatedTag)) {
+            order.removeAt(index);
+          } else {
+            order[index] = updatedTag;
+          }
+          await PreferenceService.instance.setTagOrder(order);
+        }
+        final relevantCodes = await _getCodesByTag(previousTag);
 
-    final tasks = <Future<AddResult>>[];
+        final tasks = <Future<AddResult>>[];
 
-    for (final code in relevantCodes) {
-      final tags = code.display.tags;
-      tags.remove(previousTag);
-      tags.add(updatedTag);
-      tasks.add(
-        CodeStore.instance.addCode(
-          code.copyWith(display: code.display.copyWith(tags: tags)),
-          shouldSync: false,
-        ),
-      );
-    }
+        for (final code in relevantCodes) {
+          final tags = code.display.tags;
+          tags.remove(previousTag);
+          tags.add(updatedTag);
+          tasks.add(
+            CodeStore.instance.addCode(
+              code.copyWith(display: code.display.copyWith(tags: tags)),
+              shouldSync: false,
+            ),
+          );
+        }
 
-    final results = await Future.wait(tasks);
-    if (results.any((r) => r != AddResult.duplicate) &&
-        AuthenticatorService.instance.getAccountMode() == AccountMode.online) {
-      AuthenticatorService.instance.onlineSync().ignore();
-    }
-  }
+        final results = await Future.wait(tasks);
+        if (results.any((r) => r != AddResult.duplicate) &&
+            AuthenticatorService.instance.getAccountMode() ==
+                AccountMode.online) {
+          AuthenticatorService.instance.onlineSync().ignore();
+        }
+      });
 }
 
 List<String> orderTags(Set<String> tags, List<String> saved) {

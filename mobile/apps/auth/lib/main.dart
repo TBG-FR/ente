@@ -8,6 +8,8 @@ import 'package:ente_auth/core/configuration.dart';
 import 'package:ente_auth/core/constants.dart';
 import 'package:ente_auth/ente_theme_data.dart';
 import 'package:ente_auth/locale.dart';
+import 'package:ente_auth/services/accounts/account_service.dart';
+import 'package:ente_auth/services/accounts/account_store.dart';
 import 'package:ente_auth/services/auth_theme_preferences.dart';
 import 'package:ente_auth/services/authenticator_service.dart';
 import 'package:ente_auth/services/billing_service.dart';
@@ -212,6 +214,7 @@ Future<void> _init() async {
   await PreferenceService.instance.init();
   await CodeStore.instance.init();
   await CodeDisplayStore.instance.init();
+  await AccountStore.instance.init();
   await Configuration.instance.init([AuthenticatorDB.instance]);
   await cleanupPickedImagesOnStartup(logger: _logger);
   await Network.instance.init(Configuration.instance);
@@ -227,7 +230,10 @@ Future<void> _init() async {
   await IconUtils.instance.init();
   await LockScreenSettings.instance.init(
     Configuration.instance,
-    hasOptedForOfflineMode: Configuration.instance.hasOptedForOfflineMode(),
+    hasOptedForOfflineMode:
+        Configuration.instance.hasOptedForOfflineMode() ||
+        Configuration.instance.hasOtherSavedAccounts ||
+        AccountStore.instance.hasPendingAccount,
     hideAppContentDefault: true,
   );
   if (shouldAllowAuthScreenCapture) {
@@ -237,4 +243,5 @@ Future<void> _init() async {
   await LocalBackupService.instance.init(
     hasOptedForOfflineMode: Configuration.instance.hasOptedForOfflineMode(),
   );
+  await AccountService.instance.init();
 }

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:ente_auth/models/authenticator/local_auth_entity.dart';
+import 'package:ente_auth/services/accounts/account_store.dart';
 import 'package:ente_auth/utils/directory_utils.dart';
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart';
@@ -14,11 +15,29 @@ class OfflineAuthenticatorDB {
 
   static const entityTable = 'entities';
 
-  OfflineAuthenticatorDB._privateConstructor();
-  static final OfflineAuthenticatorDB instance =
-      OfflineAuthenticatorDB._privateConstructor();
+  OfflineAuthenticatorDB._(this.accountId);
 
-  static Future<Database>? _dbFuture;
+  final String accountId;
+  static final Map<String, OfflineAuthenticatorDB> _instances = {};
+
+  static OfflineAuthenticatorDB get instance =>
+      forAccount(AccountStore.instance.activeAccountId);
+
+  static OfflineAuthenticatorDB forAccount(String accountId) => _instances
+      .putIfAbsent(accountId, () => OfflineAuthenticatorDB._(accountId));
+
+  Future<Database>? _dbFuture;
+
+  /// Close only after account operations have been drained.
+  Future<void> close() async {
+    final pending = _dbFuture;
+    if (pending == null) return;
+    try {
+      await (await pending).close();
+    } finally {
+      _dbFuture = null;
+    }
+  }
 
   Future<Database> get database async {
     _dbFuture ??= _initDatabase();
@@ -26,10 +45,11 @@ class OfflineAuthenticatorDB {
   }
 
   Future<Database> _initDatabase() async {
+    final databaseName = AccountStore.storageKeyFor(accountId, _databaseName);
     if (Platform.isWindows || Platform.isLinux) {
       var databaseFactory = databaseFactoryFfi;
       return await databaseFactory.openDatabase(
-        await DirectoryUtils.getDatabasePath(_databaseName),
+        await DirectoryUtils.getDatabasePath(databaseName),
         options: OpenDatabaseOptions(
           version: _databaseVersion,
           onCreate: _onCreate,
@@ -39,7 +59,7 @@ class OfflineAuthenticatorDB {
     final Directory documentsDirectory = Platform.isMacOS
         ? await getApplicationSupportDirectory()
         : await getApplicationDocumentsDirectory();
-    final String path = join(documentsDirectory.path, _databaseName);
+    final String path = join(documentsDirectory.path, databaseName);
     debugPrint(path);
     return await openDatabase(
       path,
@@ -64,7 +84,7 @@ class OfflineAuthenticatorDB {
   }
 
   Future<int> insert(String encData, String header) async {
-    final db = await instance.database;
+    final db = await database;
     final int timeInMicroSeconds = DateTime.now().microsecondsSinceEpoch;
     final insertedID = await db.insert(entityTable, {
       "encryptedData": encData,
@@ -81,7 +101,7 @@ class OfflineAuthenticatorDB {
     String encData,
     String header,
   ) async {
-    final db = await instance.database;
+    final db = await database;
     final int timeInMicroSeconds = DateTime.now().microsecondsSinceEpoch;
     int affectedRows = await db.update(
       entityTable,
@@ -98,7 +118,7 @@ class OfflineAuthenticatorDB {
   }
 
   Future<void> updateLocalEntity(LocalAuthEntity localAuthEntity) async {
-    final db = await instance.database;
+    final db = await database;
     await db.update(
       entityTable,
       localAuthEntity.toMap(),
@@ -109,7 +129,7 @@ class OfflineAuthenticatorDB {
   }
 
   Future<LocalAuthEntity?> getEntryByID(int genID) async {
-    final db = await instance.database;
+    final db = await database;
     final rows = await db.query(
       entityTable,
       where: '_generatedID = ?',
@@ -124,13 +144,13 @@ class OfflineAuthenticatorDB {
   }
 
   Future<List<LocalAuthEntity>> getAll() async {
-    final db = await instance.database;
+    final db = await database;
     final rows = await db.rawQuery("SELECT * from $entityTable");
     return _convertRows(rows);
   }
 
   Future<void> deleteByIDs({List<int>? generatedIDs, List<String>? ids}) async {
-    final db = await instance.database;
+    final db = await database;
     final batch = db.batch();
     const whereGenID = '_generatedID = ?';
     const whereID = 'id = ?';
@@ -149,7 +169,7 @@ class OfflineAuthenticatorDB {
   }
 
   Future<void> clearTable() async {
-    final db = await instance.database;
+    final db = await database;
     await db.delete(entityTable);
   }
 
