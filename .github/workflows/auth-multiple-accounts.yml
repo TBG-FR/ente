@@ -5,19 +5,19 @@ on:
         branches: [feat/multiple-accounts-in-app]
     pull_request:
         paths:
+            - .github/workflows/auth-multiple-accounts.yml
             - mobile/apps/auth/**
-            - mobile/packages/accounts/**
             - mobile/packages/account_settings/**
+            - mobile/packages/accounts/**
             - mobile/packages/configuration/**
             - mobile/packages/strings/**
-            - .github/workflows/auth-multiple-accounts.yml
     workflow_dispatch:
 
 permissions:
     contents: read
 
 concurrency:
-    group: auth-accounts-${{ github.ref }}
+    group: auth-accounts-${{ github.head_ref || github.ref_name }}
     cancel-in-progress: true
 
 jobs:
@@ -29,7 +29,7 @@ jobs:
               with:
                   submodules: recursive
                   persist-credentials: false
-            - uses: ./.github/actions/setup-flutter
+            - uses: $/.github/actions/setup-flutter
             - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
               with:
                   workspaces: rust
@@ -63,7 +63,7 @@ jobs:
                       command: flutter build apk --debug --flavor independent
                       artifact: mobile/apps/auth/build/app/outputs/flutter-apk/app-independent-debug.apk
                     - platform: ios
-                      os: macos-latest
+                      os: macos-15-intel
                       command: flutter build ios --simulator --debug --no-codesign
                       artifact: mobile/apps/auth/build/ios/iphonesimulator/*.app
         runs-on: ${{ matrix.os }}
@@ -73,12 +73,23 @@ jobs:
               with:
                   submodules: recursive
                   persist-credentials: false
-            - uses: ./.github/actions/setup-flutter
+            - name: Select Xcode for iOS 26 CryptoKit APIs
+              if: matrix.platform == 'ios'
+              run: |
+                  sudo xcode-select --switch /Applications/Xcode_26.3.app/Contents/Developer
+                  xcodebuild -version
+                  xcrun --sdk iphonesimulator --show-sdk-version
+            - uses: $/.github/actions/setup-flutter
             - if: matrix.platform == 'android'
               uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
               with:
                   distribution: temurin
                   java-version: '17'
+            - name: Configure Android CI memory
+              if: matrix.platform == 'android'
+              run: |
+                  mkdir -p "$HOME/.gradle"
+                  printf 'org.gradle.jvmargs=-Xmx6G\norg.gradle.workers.max=2\n' >> "$HOME/.gradle/gradle.properties"
             - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
               with:
                   workspaces: rust

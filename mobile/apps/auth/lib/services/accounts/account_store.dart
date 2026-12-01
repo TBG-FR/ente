@@ -5,8 +5,8 @@ import 'package:ente_configuration/constants.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:uuid/uuid.dart';
 
-/// A device-local index. Credentials stay in the platform secure storage.
-/// The legacy account deliberately keeps its original keys and database.
+// A device-local index. Credentials stay in the platform secure storage.
+// The legacy account deliberately keeps its original keys and database.
 class AccountStore {
   AccountStore._();
 

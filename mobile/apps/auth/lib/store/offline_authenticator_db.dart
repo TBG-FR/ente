@@ -28,7 +28,7 @@ class OfflineAuthenticatorDB {
 
   Future<Database>? _dbFuture;
 
-  /// Close only after account operations have been drained.
+  // Close only after account operations have been drained.
   Future<void> close() async {
     final pending = _dbFuture;
     if (pending == null) return;

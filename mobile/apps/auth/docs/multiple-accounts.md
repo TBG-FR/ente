@@ -100,7 +100,9 @@ flutter pub get --enforce-lockfile
 cd ../rust
 cargo codegen frb auth
 cargo build -p ente-auth-frb --features flutter --locked
-cd ../mobile/apps/auth
+cd ../mobile/packages/strings
+flutter gen-l10n
+cd ../../apps/auth
 ENTE_AUTH_FRB_LIBRARY="$(git rev-parse --show-toplevel)/rust/target/debug/libente_auth_frb.so" \
   flutter test --no-pub --concurrency=1
 ```

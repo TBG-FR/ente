@@ -68,8 +68,8 @@ class UserService {
     _preferences = await SharedPreferences.getInstance();
   }
 
-  /// Forget cached login state after a host changes its active account.
-  /// Outstanding operations must have drained before this is called.
+  // Forget cached login state after a host changes its active account.
+  // Outstanding operations must have drained before this is called.
   void resetAccountState() {
     _accountsClient = null;
     _accountsClientOrigin = null;

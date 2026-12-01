@@ -1,10 +1,10 @@
 import 'dart:async';
 
-/// Keeps work for one account alive until it has finished before changing it.
-///
-/// Nested operations (including unawaited syncs) hold their own lease. A delayed
-/// callback cannot start new work after its lease has ended or the account has
-/// changed.
+// Keeps work for one account alive until it has finished before changing it.
+//
+// Nested operations (including unawaited syncs) hold their own lease. A delayed
+// callback cannot start new work after its lease has ended or the account has
+// changed.
 class AccountOperationGate {
   static final instance = AccountOperationGate();
 

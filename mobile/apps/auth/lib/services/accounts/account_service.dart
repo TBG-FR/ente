@@ -17,8 +17,8 @@ import 'package:ente_network/network.dart';
 import 'package:flutter/foundation.dart';
 import 'package:logging/logging.dart';
 
-/// Changes only the active vault. Existing services keep their single-account
-/// contract; no background sync runs on behalf of inactive accounts.
+// Changes only the active vault. Existing services keep their single-account
+// contract; no background sync runs on behalf of inactive accounts.
 class AccountService extends ChangeNotifier {
   AccountService._();
 

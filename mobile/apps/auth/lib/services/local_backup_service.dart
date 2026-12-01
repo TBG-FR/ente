@@ -398,7 +398,7 @@ class _BackupTarget {
   bool get isSaf => treeUri != null;
 }
 
-/// Preserve legacy backup names while keeping pruning independent per account.
+// Preserve legacy backup names while keeping pruning independent per account.
 String accountBackupPrefix(String accountId) =>
     accountId == AccountStore.legacyAccountId
     ? 'ente-auth-'

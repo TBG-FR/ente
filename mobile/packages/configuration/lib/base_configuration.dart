@@ -55,8 +55,8 @@ abstract class BaseConfiguration {
 
   List<String> get secureStorageKeys;
 
-  /// Apps supporting multiple accounts can opt into isolated storage. Existing
-  /// single-account apps retain the original keys and lifecycle.
+  // Apps supporting multiple accounts can opt into isolated storage. Existing
+  // single-account apps retain the original keys and lifecycle.
   String accountStorageKey(String key) => key;
 
   int get accountSessionGeneration => 0;

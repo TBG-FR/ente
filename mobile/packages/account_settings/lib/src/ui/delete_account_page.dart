@@ -13,7 +13,7 @@ import 'package:logging/logging.dart';
 class DeleteAccountPage extends StatefulWidget {
   const DeleteAccountPage({super.key, this.isCurrentAccount});
 
-  /// Multi-account hosts invalidate an in-flight action when its account changes.
+  // Multi-account hosts invalidate an in-flight action when its account changes.
   final bool Function()? isCurrentAccount;
 
   @override

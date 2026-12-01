@@ -1,7 +1,7 @@
 import 'package:ente_strings/ente_strings.dart';
 import 'package:flutter/material.dart';
 
-/// Keeps cancellation reachable even when login replaces the route stack.
+// Keeps cancellation reachable even when login replaces the route stack.
 class AccountTransitionView extends StatefulWidget {
   const AccountTransitionView({
     super.key,

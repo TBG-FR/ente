@@ -58,8 +58,8 @@ class Configuration extends BaseConfiguration
   Future<T> withAccountOperation<T>(Future<T> Function() operation) =>
       AccountOperationGate.instance.run(operation);
 
-  /// Installed by the account coordinator after startup. Boot-time recovery
-  /// still works before the rest of the app has been initialized.
+  // Installed by the account coordinator after startup. Boot-time recovery
+  // still works before the rest of the app has been initialized.
   Future<void> Function(bool autoLogout)? onLogout;
   VoidCallback? onAccountReady;
 
@@ -245,7 +245,7 @@ class Configuration extends BaseConfiguration
     }
   }
 
-  /// Called only after outstanding account work has drained (or at startup).
+  // Called only after outstanding account work has drained (or at startup).
   Future<void> logoutCurrentAccount({bool autoLogout = false}) async {
     clearAuthenticatedSession();
     await WatchService.clearBeforeLogout();
@@ -273,7 +273,7 @@ class Configuration extends BaseConfiguration
     }
   }
 
-  /// Removes an abandoned additional login without touching any other vault.
+  // Removes an abandoned additional login without touching any other vault.
   Future<void> discardAccountStorage(String id) async {
     if (id == accountId) throw StateError('Cannot discard the active account');
     for (final key in [
@@ -288,8 +288,8 @@ class Configuration extends BaseConfiguration
     }
   }
 
-  /// Reauthentication of an already saved identity refreshes credentials,
-  /// while retaining its database, authenticator key and queued edits.
+  // Reauthentication of an already saved identity refreshes credentials,
+  // while retaining its database, authenticator key and queued edits.
   Future<void> refreshSavedAccountCredentials(String id) async {
     final matching = AccountStore.instance.accounts.any(
       (account) =>

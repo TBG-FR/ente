@@ -95,7 +95,7 @@ class _AccountSwitcherPageState extends State<AccountSwitcherPage> {
   }
 }
 
-/// Keeps the account list independent from account activation and navigation.
+// Keeps the account list independent from account activation and navigation.
 class AccountSwitcherContent extends StatelessWidget {
   const AccountSwitcherContent({
     super.key,
